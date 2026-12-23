@@ -1,10 +1,50 @@
 {
   "expo": {
-    "name": "EaaS Nexus", "slug": "eaasnexus", "version": "2.0.0", "orientation": "portrait", "scheme": "eaasnexus", "userInterfaceStyle": "automatic",
+    "name": "EaaS Nexus",
+    "slug": "eaasnexus",
+    "version": "2.0.0",
+    "orientation": "portrait",
+    "scheme": "eaasnexus",
+    "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
-    "ios": { "bundleIdentifier": "com.eaasnexus.app", "supportsTablet": true },
-    "android": { "package": "com.eaasnexus.app", "blockedPermissions": ["android.permission.RECORD_AUDIO", "android.permission.SYSTEM_ALERT_WINDOW"], "adaptiveIcon": { "foregroundImage": "./assets/adaptive.png", "backgroundColor": "#1746D1" } },
-    "web": { "bundler": "metro", "output": "single", "favicon": "./assets/icon.png" },
-    "plugins": ["expo-router", "expo-secure-store", "expo-font", ["expo-image-picker", { "cameraPermission": "Take photos of the site for your visit.", "microphonePermission": false, "photosPermission": "Choose photos of the site for your visit." }]]
+    "ios": {
+      "bundleIdentifier": "com.eaasnexus.app",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.eaasnexus.app",
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive.png",
+        "backgroundColor": "#1746D1"
+      }
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/icon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Take photos of the site for your visit.",
+          "microphonePermission": false,
+          "photosPermission": "Choose photos of the site for your visit."
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "67b43e8b-ee23-4bf4-b7fc-37c887d0570a"
+      }
+    },
+    "owner": "jainamop"
   }
 }
