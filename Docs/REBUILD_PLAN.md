@@ -1,0 +1,88 @@
+# EaaS Nexus rebuild plan
+
+Branch: `rebuild/v2`. Finale: end of January 2027.
+Design: https://claude.ai/artifact/M1mYhxUubdYd64pJHZLVAh
+
+## Product in one paragraph
+
+The company owns the solar panels, batteries, cooling units and EV chargers. The customer pays one monthly subscription for a lock-in agreed per customer. Leftover energy belongs to the company and is never credited to the customer. Solar and battery are built in full. Cooling and EV charging are simpler add-ons on the same journey.
+
+## One journey, one status
+
+Each customer site has one status, changed only by the server. Both apps read it.
+
+| Status | Who moves it on | What must be true |
+|---|---|---|
+| `ESTIMATED` | Customer | Bill and address given, services picked |
+| `PHOTOS_SENT` | Customer | Roof, meter and, if needed, parking photos uploaded |
+| `VISIT_BOOKED` | Operations | Engineer and time assigned |
+| `VISIT_DONE` | Engineer | Measurements, materials, wiring check and discussion recorded |
+| `PLAN_SENT` | Operations | Priced by the engine and approved |
+| `ACCEPTED` | Customer | Agreement signed |
+| `PAID` | Payment service | First month verified by the server |
+| `INSTALLING` | Engineer | Installation started |
+| `LIVE` | Engineer | Safety test passed and first meter reading received |
+| `ENDED` | Operations | Lock-in finished or exit fee settled |
+
+A customer asking for changes moves `PLAN_SENT` back to `VISIT_DONE`. Any site can be `CANCELLED` before `INSTALLING`.
+
+## Roles
+
+- **Customer**: own sites only. The only role available at sign-up.
+- **Engineer**: sites assigned to them.
+- **Operations**: sites belonging to their provider organisation.
+- **Admin**: creates staff accounts, manages materials, prices and pricing rules.
+
+Every site belongs to an organisation from day one, so more local providers can join later. No marketplace is built now.
+
+## Structure
+
+    apps/web          Next.js: public site, customer, operations
+    apps/mobile       Expo: customer and engineer
+    apps/api          Express: the only way either app reaches data
+    packages/pricing  Pricing engine (done, tested)
+    packages/contract Request and response shapes, statuses, shared by all three
+    packages/theme    Colours, type and spacing from the design
+
+API rules: `/v1` prefix, one error shape (`code`, `message`, `fields`), role and ownership checked in one place, no fallback to made-up data in either app.
+
+## Data
+
+- **People**: organisations, users
+- **Journey**: sites, site_photos, site_visits, visit_measurements, status_history
+- **Money**: materials, material_prices (dated), pricing_policies, plans, plan_items, contracts, invoices, invoice_lines, payments
+- **Service**: installations, installation_steps, devices, meter_readings, alerts, tickets, ticket_messages
+
+A plan stores the prices and policy it was made with, so later price changes never alter a signed deal. Every invoice line can be traced to a contract term or meter readings. Row-level security is on for every table.
+
+## Pricing
+
+Fixed formulas in `packages/pricing`, never AI. The fee recovers equipment, upkeep, finance and margin over the lock-in, less what the equipment is still worth to the company. The engine warns when a customer would pay more than today, and calculates the early exit fee.
+
+All costs and rates are starting assumptions until checked against sources. Gemini may summarise engineer notes, comment on photos and explain a plan. It never sets a price.
+
+## Phases
+
+Each phase ends with something that can be shown.
+
+1. **Foundation**: pricing engine (done), shared contract, new database, sign-in, roles, status flow, seeded demo data with reset.
+2. **Sell**: website and estimate, photo upload, engineer visit form that works offline, deal desk, plan review, agreement, mock payment.
+3. **Run**: installation tracking, meter simulator with faults on demand, live usage, invoices, tickets.
+4. **Polish**: Gemini advisor, both themes on every screen, phone layouts, accessibility, empty and error states.
+5. **Finale**: demo script, offline backup, deck that claims only what is built, two full rehearsals.
+
+## Checks
+
+- Unit tests for pricing, billing and status changes
+- API tests proving each role cannot reach another person's site
+- One automated run of the whole journey, sign-up to first invoice
+- Type and lint errors fail the build
+
+## Not building
+
+Provider marketplace, leaderboards, national grid pages, lighting service, real payments, real DISCOM connection. The DISCOM and smart meter links are simulated and labelled as simulated.
+
+## Still to research
+
+- Current component costs, GST treatment and government support rules for company-owned rooftop systems
+- State rules on exporting energy from company-owned systems and who receives the credit
