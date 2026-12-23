@@ -135,6 +135,21 @@ export const PhotoRequest = z.object({
   data: z.string().min(1).max(2_800_000, 'This photo is too large'),
 });
 
+export const BillFileRequest = z.object({
+  mime: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']),
+  data: z.string().min(1).max(2_800_000, 'This file is too large'),
+});
+/** What we try to read from a bill photo. Anything unclear is left out for the customer to type. */
+export const BillDetails = z.object({
+  discom: z.string().max(60).optional().catch(undefined),
+  consumerNumber: z.string().regex(/^\d{9,13}$/).optional().catch(undefined),
+  nameOnBill: z.string().max(120).optional().catch(undefined),
+  sanctionedLoadKw: z.number().min(0.5).max(100).optional().catch(undefined),
+  monthlyUnits: z.number().int().min(1).max(5000).optional().catch(undefined),
+  phase: z.enum(['Single phase', 'Three phase']).optional().catch(undefined),
+});
+export type BillDetails = z.infer<typeof BillDetails>;
+
 export const BookVisitRequest = z.object({ engineerId: z.uuid(), day, slot: z.enum(SLOTS) });
 export const RescheduleRequest = z.object({ day, slot: z.enum(SLOTS) });
 

@@ -1,6 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
-  AcceptRequest, AskRequest, BookVisitRequest, ChangeRequest, EstimateRequest, FaultRequest, LoginRequest, MaterialUpdate, MessageRequest, PayRequest,
+  AcceptRequest, AskRequest, BillFileRequest, BookVisitRequest, ChangeRequest, EstimateRequest, FaultRequest, LoginRequest, MaterialUpdate, MessageRequest, PayRequest,
   PhotoRequest, PlanRequest, PolicyUpdate, ProfileUpdate, RescheduleRequest, SignupRequest, StaffRequest, SurveyRequest, TicketRequest, TicketUpdate, panelSpace,
   type ApiError, type Role,
 } from '@eaas/contract';
@@ -54,6 +54,7 @@ export function createApp(ctx: Ctx) {
 
   const loginLimit = limiter(10, 15);
   const signupLimit = limiter(20, 60);
+  const billLimit = limiter(10, 60);
   const askLimit = limiter(30, 60);
 
   type Handler = (req: Request, user: User, res: Response) => unknown;
@@ -84,6 +85,11 @@ export function createApp(ctx: Ctx) {
     const input = read(EstimateRequest, req.body);
     const { policy, costs } = await journey.pricing(ctx.db);
     res.json({ estimate: estimate(input, policy, costs) });
+  });
+  // Read once and passed on; the file is never stored.
+  v1.post('/read-bill', async (req, res) => {
+    billLimit(req.ip ?? '');
+    res.json(await run.readBill(ctx, read(BillFileRequest, req.body)));
   });
   v1.post('/signup', async (req, res) => {
     const input = read(SignupRequest, req.body);

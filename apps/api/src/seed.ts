@@ -1,4 +1,5 @@
 /** Demo data: one home at every step. Built through the real rules, with the clock moved, so nothing is faked in the tables. */
+import { readFileSync } from 'node:fs';
 import { INSTALL_STEPS, SignupRequest, type Survey } from '@eaas/contract';
 import { istDate, STANDARD_COSTS } from '@eaas/pricing';
 import { addMonths, hashPassword, toUser, type Ctx, type User } from './core.ts';
@@ -8,8 +9,8 @@ import * as run from './running.ts';
 import { TABLE_NAMES } from './schema.ts';
 
 const DAY = 86_400_000;
-/** A one-pixel stand-in. Real photos should replace it before the finale. */
-const PHOTO = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+/** Drawn stand-ins, marked as demo photos. */
+const photo = (kind: string) => readFileSync(new URL(`../demo/${kind}.jpg`, import.meta.url)).toString('base64');
 const SURVEY: Survey = {
   roofLengthM: 7.5, roofWidthM: 4.2, roofType: 'Concrete', shade: 'None', wiring: 'Good', earthing: true, meterReading: 18_420, agreedServices: ['Solar'], batteryKwh: 0,
   notes: 'South-facing concrete roof. Water tank shades the west edge after 4 pm, so panels sit to the east. Customer wants lower bills now.',
@@ -68,7 +69,7 @@ export async function seed(db: Db, password: string, today = new Date()): Promis
     }));
     const [row] = await db.q('select * from nexus.users where email = $1', [h.email]);
     const customer = toUser(row);
-    if (upTo('PHOTOS_SENT')) for (const kind of ['roof', 'meter', 'switchboard']) await journey.addPhoto(ctx, customer, siteId, { kind, mime: 'image/png', data: PHOTO });
+    if (upTo('PHOTOS_SENT')) for (const kind of ['roof', 'meter', 'switchboard']) await journey.addPhoto(ctx, customer, siteId, { kind, mime: 'image/jpeg', data: photo(kind) });
     if (!upTo('VISIT_BOOKED')) continue;
     at(9);
     const future = h.stage === 'VISIT_BOOKED';
