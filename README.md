@@ -45,7 +45,7 @@ On a phone, the app looks for the API on the computer running Expo. Set `EXPO_PU
 
 ## Deploy it
 
-Deploy `apps/web` as one Vercel project, with `apps/web` as its root directory. The site serves the API too. Set `DATABASE_URL`, and `GEMINI_API_KEY` for the advisor and bill reading.
+From the repo root, run `vercel deploy --prod --regions bom1`. The project's root directory is `apps/web`, and the site serves the API too. Mumbai keeps it next to the database. Set `DATABASE_URL`, and `GEMINI_API_KEY` for the advisor and bill reading.
 
 Create the tables and demo data once by running `npm run demo:reset` with `DATABASE_URL` set. Point the phone app at the site with `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_WEB_URL`.
 

@@ -50,7 +50,10 @@ export function createApp(ctx: Ctx) {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '3mb' }));
   const v1 = express.Router();
-  app.use('/v1', v1);
+  app.use('/v1', (_req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+  }, v1);
 
   const loginLimit = limiter(10, 15);
   const signupLimit = limiter(20, 60);

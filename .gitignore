@@ -62,3 +62,9 @@ e2e/shots/
 .env
 .env.*
 !.env.example
+
+.vercel/
+
+# Built from app.json by Expo
+apps/mobile/android/
+apps/mobile/ios/

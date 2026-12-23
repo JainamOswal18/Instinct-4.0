@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+node_modules
+.next
+.data
+.vercel
+/server
+/web-app
+/mobile
+/apps/mobile
+/e2e
+/Docs
