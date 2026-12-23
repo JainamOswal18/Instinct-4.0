@@ -3,8 +3,9 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { estimate } from '@eaas/pricing';
 import { inr } from '@/lib/api';
+import { Footer } from '@/ui/Footer';
 import { House } from '@/ui/House';
-import { Icon, Logo, type IconName } from '@/ui/icons';
+import { Icon, type IconName } from '@/ui/icons';
 import { Brand, Menu, ThemeButton } from '@/ui/parts';
 
 const SERVICES: [IconName, string, string][] = [
@@ -107,7 +108,7 @@ export default function Website() {
           </div>
         </div></section>
       </main>
-      <footer className="row mute" style={{ maxWidth: 1280, margin: '0 auto', padding: '36px 24px', gap: '12px 24px' }}><Logo size={32} /><span style={{ marginRight: 'auto' }}>EaaS Nexus. Prices are early estimates, not an offer.</span><Link className="nav" href="/login">Sign in</Link></footer>
+      <Footer />
     </>
   );
 }

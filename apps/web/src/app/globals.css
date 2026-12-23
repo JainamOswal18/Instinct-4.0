@@ -58,6 +58,14 @@ input[type='range'] { width: 100%; height: 44px; accent-color: var(--brand); mar
 .opsnav { display: flex; flex-direction: column; gap: 4px; margin-top: 20px; } .opsmain { padding: 16px clamp(18px, 3vw, 44px) 48px; min-width: 0; }
 .scroll { position: relative; overflow-x: auto; min-width: 0; max-width: 100%; } dialog { border: 0; border-radius: 26px; padding: 26px; width: min(480px, calc(100vw - 32px)); background: var(--card); color: var(--ink); } dialog::backdrop { background: rgba(10, 18, 36, 0.55); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* Website footer: night in both themes. */
+.foot { background: #0d1833; color: #f4f7ff; } .foot a:not(.b1) { color: inherit; } .foot .dim { color: #b4c0da; } .foot h3 { font-size: 18px; } .footsky { background: #1b2a4f; overflow: hidden; }
+.footin { max-width: 1280px; margin: 0 auto; padding-left: 24px; padding-right: 24px; } .footgo { background: #ffb81c; color: #10203a; min-height: 54px; padding: 0 32px; align-self: center; }
+.footcols { display: grid; grid-template-columns: 1.2fr 1fr 1.2fr; gap: 32px 64px; padding-top: 44px; padding-bottom: 36px; align-items: start; } .footlinks { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; margin-top: 4px; } .footlinks a { display: flex; align-items: center; min-height: 44px; text-decoration: none; } .footlinks a:hover { text-decoration: underline; }
+.footend { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 32px; border-top: 1px solid #2c3a5c; padding-top: 14px; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+@media (max-width: 860px) { .footin { padding-left: 18px; padding-right: 18px; } .footcols { grid-template-columns: 1fr; padding-top: 32px; padding-bottom: 28px; } }
+@media (max-width: 700px) { .footgo { align-self: stretch; flex: 1 1 100%; } }
+
 /* Phones and small tablets. `only-s` shows here alone, `hide-s` hides here. */
 .only-s, .topnav svg, .short { display: none !important; }
 .sec { max-width: 1280px; margin: 0 auto; padding: 80px 24px; }
