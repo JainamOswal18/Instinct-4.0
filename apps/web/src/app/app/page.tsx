@@ -3,7 +3,7 @@ import Link from 'next/link';
 import type { Status } from '@eaas/contract';
 import { api, inr, longDate, monthName, shortDate, shrink, useApi, type Energy, type Invoice, type Live, type Site } from '@/lib/api';
 import { Icon } from '@/ui/icons';
-import { useAction, Wait } from '@/ui/parts';
+import { useAction, useNarrow, Wait } from '@/ui/parts';
 import { AskButton, isRunning, useSite, VisitCard } from '@/ui/site';
 
 export default function Home() {
@@ -84,14 +84,14 @@ function Running() {
   const saving = plan.billBefore - after;
   const title = site.status === 'ENDED' ? 'Your plan has ended' : now.fault ? 'We found a problem' : now.solarKw > now.useKw ? 'Your roof is running the house' : now.solarKw > 0.05 ? 'Your roof is helping out' : now.batteryKwh > 0 && now.gridKw < now.useKw - 0.05 ? 'Your battery is running the house' : 'The grid is running the house';
   const out = now.gridKw < 0;
-  const tiles = [['From your roof', now.solarKw, 'sunt'], ['Your home is using', now.useKw, 'tint'], [out ? 'Going to the grid' : 'Coming from the grid', Math.abs(now.gridKw), 'tealt']] as const;
+  const tiles = [['Your roof', now.solarKw, 'sunt'], ['Your home', now.useKw, 'tint'], [out ? 'To grid' : 'From grid', Math.abs(now.gridKw), 'tealt']] as const;
   return (
     <div className="wrap col" style={{ gap: 36 }}>
       <div className="row between" style={{ alignItems: 'end' }}><div><h1>{title}</h1><p className="mute" style={{ marginTop: 6 }}>{site.address}. Simulated meter, updated every few seconds.</p></div><Link className="b2" href="/app/help">Ask the energy advisor</Link></div>
       {now.fault && <section className="panel sunt row" style={{ gap: 16 }}><Icon name="tool" size={32} /><p style={{ flex: '1 1 300px' }}><strong>{now.fault === 'inverter_off' ? 'The inverter has stopped' : 'The panels are making less than they should'}</strong><br />Our checks spotted this, so you don&rsquo;t need to report it. Your home still has power from the grid.</p><Link className="b1" href="/app/care">See what happens next</Link></section>}
       <div className="row" style={{ gap: '36px 48px', alignItems: 'flex-start' }}>
         <div className="col" style={{ flex: '999 1 min(620px, 100%)', minWidth: 0, gap: 28 }}>
-          <section aria-label="Power right now" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', borderRadius: 28, overflow: 'hidden' }}>{tiles.map(([t, v, c]) => <div key={c} className={c} style={{ padding: '20px clamp(10px,2vw,24px)' }}><p>{t}</p><p style={{ fontSize: 'clamp(23px,3vw,40px)', fontWeight: 600, lineHeight: 1.1, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{kw(v)}</p></div>)}</section>
+          <section aria-label="Power right now" className="live">{tiles.map(([t, v, c]) => <div key={c} className={c}><p>{t}</p><p>{kw(v)}</p></div>)}</section>
           {now.batterySize > 0 && <p style={{ display: 'flex', gap: 12, alignItems: 'center' }}><Icon name="battery" size={28} /><span style={{ flex: 1, height: 16, borderRadius: 8, background: 'var(--line)', overflow: 'hidden' }}><span style={{ display: 'block', height: '100%', width: `${(now.batteryKwh / now.batterySize) * 100}%`, background: 'var(--teal)' }} /></span><strong>Battery {Math.round((now.batteryKwh / now.batterySize) * 100)}%</strong></p>}
           <DayChart now={now} />
         </div>
@@ -117,18 +117,21 @@ function Running() {
 function DayChart({ now }: { now: Live }) {
   const top = Math.max(1, Math.ceil(Math.max(...now.today.solar, ...now.today.use)));
   const y = (v: number) => 230 - (v / top) * 192;
-  const x = (h: number) => 40 + h * 39.5;
+  // A phone gets a taller drawing with bigger labels, not a shrunken wide one.
+  const narrow = useNarrow();
+  const [W, left, size] = narrow ? [420, 34, 17] : [1000, 40, 19];
+  const x = (h: number) => left + (h * (W - left - 12)) / 24;
   const line = (a: number[]) => a.map((v, i) => `${x(i + 0.5).toFixed(0)} ${y(v).toFixed(0)}`).join('L');
   const peak = now.today.solar.indexOf(Math.max(...now.today.solar));
   return (
     <section className="col" style={{ gap: 10 }}>
-      <div className="row" style={{ gap: '8px 24px' }}><h2 style={{ marginRight: 'auto' }}>Today, hour by hour</h2><span className="row" style={{ gap: 8 }}><span aria-hidden="true" style={{ width: 22, height: 12, background: 'var(--sun)', borderRadius: 3 }} />Solar</span><span className="row" style={{ gap: 8 }}><span aria-hidden="true" style={{ width: 22, height: 4, background: 'var(--brand)', borderRadius: 3 }} />Your home</span></div>
-      <div className="scroll"><svg role="img" aria-label={`Solar peaks at ${Math.max(...now.today.solar).toFixed(1)} kilowatts around ${peak % 12 || 12} ${peak < 12 ? 'am' : 'pm'}. Hours after now are expected values.`} viewBox="0 0 1000 270" style={{ width: '100%', minWidth: 600, display: 'block' }}>
-        {[0, 0.5, 1].map((f) => <g key={f}><path d={`M40 ${y(top * f)}H990`} stroke="var(--line)" strokeWidth="1.5" /><text x="0" y={y(top * f) + 6} fill="var(--mute)" fontSize="19">{top * f}{f === 1 ? ' kW' : ''}</text></g>)}
+      <div className="row" style={{ gap: '8px 24px' }}><h2 style={{ marginRight: 'auto' }}>Today, hour by hour{narrow ? ' (kW)' : ''}</h2><div className="row" style={{ gap: '8px 20px' }}><span className="row" style={{ gap: 8 }}><span aria-hidden="true" style={{ width: 22, height: 12, background: 'var(--sun)', borderRadius: 3 }} />Solar</span><span className="row" style={{ gap: 8 }}><span aria-hidden="true" style={{ width: 22, height: 4, background: 'var(--brand)', borderRadius: 3 }} />Your home</span></div></div>
+      <svg role="img" aria-label={`Solar peaks at ${Math.max(...now.today.solar).toFixed(1)} kilowatts around ${peak % 12 || 12} ${peak < 12 ? 'am' : 'pm'}. Hours after now are expected values.`} viewBox={`0 0 ${W} 270`} style={{ width: '100%', display: 'block' }}>
+        {[0, 0.5, 1].map((f) => <g key={f}><path d={`M${left} ${y(top * f)}H${W - 10}`} stroke="var(--line)" strokeWidth="1.5" /><text x="0" y={y(top * f) + 6} fill="var(--mute)" fontSize={size}>{top * f}{f === 1 && !narrow ? ' kW' : ''}</text></g>)}
         <path d={`M${x(0)} 230L${line(now.today.solar)}L${x(24)} 230z`} fill="var(--sun)" fillOpacity=".85" /><path d={`M${line(now.today.use)}`} fill="none" stroke="var(--brand)" strokeWidth="5" strokeLinejoin="round" strokeLinecap="round" />
-        <path d={`M${x(now.hour)} 22V230`} stroke="var(--ink)" strokeWidth="2" strokeDasharray="3 6" /><text x={now.hour > 21 ? x(now.hour) - 8 : x(now.hour) + 8} y="18" textAnchor={now.hour > 21 ? 'end' : 'start'} fill="var(--ink)" fontSize="19" fontWeight="600">Now</text>
-        {([[6, '6 am'], [12, 'Noon'], [18, '6 pm']] as const).map(([h, t]) => <text key={t} x={x(h)} y="260" textAnchor="middle" fill="var(--mute)" fontSize="19">{t}</text>)}
-      </svg></div>
+        <path d={`M${x(now.hour)} 22V230`} stroke="var(--ink)" strokeWidth="2" strokeDasharray="3 6" /><text x={now.hour > 21 ? x(now.hour) - 8 : x(now.hour) + 8} y="18" textAnchor={now.hour > 21 ? 'end' : 'start'} fill="var(--ink)" fontSize={size} fontWeight="600">Now</text>
+        {([[6, '6 am'], [12, 'Noon'], [18, '6 pm']] as const).map(([h, t]) => <text key={t} x={x(h)} y="260" textAnchor="middle" fill="var(--mute)" fontSize={size}>{t}</text>)}
+      </svg>
       <p className="mute small">After now, the chart shows what we expect.</p>
     </section>
   );

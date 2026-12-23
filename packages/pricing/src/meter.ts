@@ -149,8 +149,10 @@ export function readLive(site: MeterSite, at: number, faults: MeterFault[] = [])
     batteryKwh = today.stored[h];
     const before = today.stored[(h + 23) % 24];
     const change = batteryKwh - before;
-    const flow = change > 0 ? change / site.battery.efficiency : change;
-    gridKw += flow;
+    // The battery's flow is an hourly average but use and sun move within the hour, so let it only
+    // shrink what the grid carries. It never fills from the grid or empties into it.
+    if (change > 0 && gridKw < 0) gridKw = today.gridExport[h] < 1e-9 ? 0 : Math.min(0, gridKw + change / site.battery.efficiency);
+    else if (change < 0 && gridKw > 0) gridKw = today.gridImport[h] < 1e-9 ? 0 : Math.max(0, gridKw + change);
   }
   return { at, solarKw, useKw, gridKw, batteryKwh, expectedSolarKw, fault };
 }

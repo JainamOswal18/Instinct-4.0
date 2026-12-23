@@ -23,6 +23,7 @@ const PATHS = {
   phone: '<path d="M6 3h3l2 5-2.500 1.500a11 11 0 0 0 6 6L16 13l5 2v3a3 3 0 0 1-3 3C10 21 3 14 3 6a3 3 0 0 1 3-3z"/>',
   search: '<circle cx="10.500" cy="10.500" r="6.500"/><path d="m15.500 15.500 5 5"/>',
   move: '<path d="M3 17V7h11v10zM14 10h4l3 3.500V17h-7"/><circle cx="7" cy="18" r="1.800"/><circle cx="17.500" cy="18" r="1.800"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   box: '<path d="m12 3 9 4.5v9L12 21l-9-4.5v-9zM3 7.5l9 4.5 9-4.5M12 12v9"/>',
 } as const;
 export type IconName = keyof typeof PATHS;

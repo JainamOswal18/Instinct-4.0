@@ -25,11 +25,11 @@ export default function Review() {
   const total = o.fee + plan.billAfter;
   return (
     <>
-      <section className="tint"><div className="row" style={{ maxWidth: 1160, margin: '0 auto', padding: '48px 24px', gap: '32px 64px' }}>
+      <section className="tint"><div className="row" style={{ maxWidth: 1160, margin: '0 auto', padding: 'clamp(26px,4vw,48px) clamp(18px,3vw,24px)', gap: '32px 64px' }}>
         <div className="col" style={{ flex: '1 1 min(420px, 100%)', gap: 14 }}><h1 style={{ fontSize: 'clamp(34px,4vw,52px)' }}>Your plan is ready</h1><p style={{ fontSize: 20 }}>{visit?.completedAt ? `Built from ${visit.engineer.split(' ')[0]}'s visit on ${shortDate(visit.completedAt)}. ` : ''}{plan.message}</p></div>
         <div style={{ flex: '1 1 min(380px, 100%)' }}><p aria-live="polite" style={{ fontSize: 'clamp(54px,7vw,88px)', fontWeight: 600, lineHeight: 1, letterSpacing: '-.02em' }}>{inr(o.fee)}</p><p style={{ fontSize: 20, marginTop: 8 }}>a month including GST, for {years(o.months)}</p></div>
       </div></section>
-      <div style={{ maxWidth: 1160, margin: '0 auto', padding: '48px 24px', display: 'flex', flexWrap: 'wrap', gap: '48px 72px' }}>
+      <div style={{ maxWidth: 1160, margin: '0 auto', padding: 'clamp(26px,4vw,48px) clamp(18px,3vw,24px)', display: 'flex', flexWrap: 'wrap', gap: '48px 72px' }}>
         <div className="col" style={{ flex: '1 1 min(520px, 100%)', minWidth: 0, gap: 36 }}>
           <section className="col" style={{ gap: 14 }}><h2 style={{ fontSize: 28 }}>Choose your lock-in</h2><p className="mute">Longer costs less each month.</p><div role="group" aria-label="Lock-in" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(110px,1fr))', gap: 10 }}>{plan.options.map((x) => <button key={x.months} type="button" className="chip" aria-pressed={x.months === o.months} style={{ minHeight: 76, borderRadius: 18, textAlign: 'left', padding: '10px 16px' }} onClick={() => setPicked(x.months)}><strong style={{ display: 'block', fontSize: 20 }}>{years(x.months)}</strong>{inr(x.fee)}</button>)}</div></section>
           <section className="col" style={{ gap: 12 }}><h2 style={{ fontSize: 28 }}>Your monthly energy cost</h2>

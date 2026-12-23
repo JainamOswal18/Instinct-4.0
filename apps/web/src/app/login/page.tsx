@@ -12,7 +12,7 @@ export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   return (
-    <main style={{ maxWidth: 460, margin: '0 auto', padding: '16px 24px 64px' }}>
+    <main style={{ maxWidth: 460, margin: '0 auto', padding: '16px 18px 64px' }}>
       <div className="between" style={{ alignItems: 'center' }}><Brand /><ThemeButton /></div>
       <form className="col" style={{ gap: 20, marginTop: 64 }} onSubmit={(e) => {
         e.preventDefault();

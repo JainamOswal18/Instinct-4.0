@@ -104,10 +104,10 @@ export default function Start() {
 
   return (
     <>
-      <header className="row" style={{ maxWidth: 1200, margin: '0 auto', padding: '16px 24px', gap: 12, flexWrap: 'nowrap' }}><span style={{ marginRight: 'auto' }}><Brand /></span><ThemeButton /><span className="mute small">Saved on this device</span></header>
-      <main style={{ maxWidth: 1200, margin: '0 auto', padding: '16px 24px 64px', display: 'flex', flexWrap: 'wrap', gap: '40px 72px', alignItems: 'flex-start' }}>
+      <header className="row" style={{ maxWidth: 1200, margin: '0 auto', padding: '10px 18px', gap: 12, flexWrap: 'nowrap' }}><span style={{ marginRight: 'auto' }}><Brand /></span><ThemeButton /><span className="mute small hide-s">Saved on this device</span></header>
+      <main style={{ maxWidth: 1200, margin: '0 auto', padding: '8px 18px 48px', display: 'flex', flexWrap: 'wrap', gap: '40px 72px', alignItems: 'flex-start' }}>
         <form className="col" style={{ flex: '999 1 min(560px, 100%)', minWidth: 0, gap: 28 }} onSubmit={(e) => { e.preventDefault(); if (step < 6) forward(); else submit(); }}>
-          <div><p style={{ fontWeight: 600, marginBottom: 8 }}>Step {step} of 6</p><div style={{ display: 'grid', gridTemplateColumns: 'repeat(6,1fr)', gap: 6 }}>{TITLES.map((t, i) => <button key={t} type="button" aria-label={`Step ${i + 1}, ${t}`} aria-current={i + 1 === step ? 'step' : undefined} disabled={i + 1 > step} onClick={() => go(i + 1)} style={{ height: 28, padding: '10px 0', border: 0, background: 'transparent', opacity: 1 }}><span style={{ display: 'block', height: 8, borderRadius: 9, background: i < step ? 'var(--brand)' : 'var(--line)' }} /></button>)}</div></div>
+          <div><p style={{ fontWeight: 600 }}>Step {step} of 6</p><div style={{ display: 'grid', gridTemplateColumns: 'repeat(6,1fr)', gap: 6 }}>{TITLES.map((t, i) => <button key={t} type="button" aria-label={`Step ${i + 1}, ${t}`} aria-current={i + 1 === step ? 'step' : undefined} disabled={i + 1 > step} onClick={() => go(i + 1)} style={{ height: 44, padding: '18px 0', border: 0, background: 'transparent', opacity: 1 }}><span style={{ display: 'block', height: 8, borderRadius: 9, background: i < step ? 'var(--brand)' : 'var(--line)' }} /></button>)}</div></div>
 
           {step === 1 && <>
             {heading('Tell us about your home', 'Six short steps to a price. No phone number needed until you want a visit.')}
@@ -169,7 +169,7 @@ export default function Start() {
           </>}
 
           {act.message}
-          <div className="row" style={{ gap: 12, borderTop: '1px solid var(--line)', paddingTop: 22 }}>{step > 1 && <button type="button" className="b2" onClick={() => go(step - 1)}>Back</button>}<button className="b1" disabled={act.busy}>{step < 6 ? NEXT[step - 1] : act.busy ? 'Booking…' : 'Book my visit'}</button></div>
+          <div className="actbar" style={{ borderTop: '1px solid var(--line)' }}>{step > 1 && <button type="button" className="b2" onClick={() => go(step - 1)}>Back</button>}<button className="b1" disabled={act.busy}>{step < 6 ? NEXT[step - 1] : act.busy ? 'Booking…' : 'Book my visit'}</button>{guess && <p className="only-s small" style={{ flexDirection: 'column', lineHeight: 1.25, textAlign: 'right' }}><strong>{inr(guess.feeLow)}+</strong><span className="mute">a month</span></p>}</div>
         </form>
         <aside className="col" style={{ flex: '1 1 min(330px, 100%)', gap: 22 }}>
           <section className="panel tint col" style={{ gap: 8 }} aria-live="polite">

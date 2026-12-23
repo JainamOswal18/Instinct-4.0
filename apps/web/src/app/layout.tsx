@@ -8,7 +8,7 @@ export const metadata: Metadata = {
   title: { default: 'EaaS Nexus: solar on your roof, on subscription', template: '%s | EaaS Nexus' },
   description: 'We own, fit and look after the panels, battery, cooling and EV charger. You pay one monthly subscription.',
 };
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#1746D1' };
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: '#1746D1' };
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (

@@ -25,6 +25,17 @@ test('power always balances', () => {
   assert.ok(now.gridKw < 0);
 });
 
+test('a battery never empties into the grid or fills from it', () => {
+  for (const capacityKwh of [5, 10]) for (const month of ['01', '05', '07', '10']) {
+    const home = { ...site, id: `b${capacityKwh}`, battery: { capacityKwh, reserve: 0.3, maxPowerKw: 2.5, efficiency: 0.9 } };
+    for (let m = 0; m < 1440; m++) {
+      const now = readLive(home, istMidnight(`2027-${month}-20`) + m * 60_000);
+      const spare = now.solarKw - now.useKw;
+      assert.ok(now.gridKw >= -Math.max(0, spare) - 1e-9 && now.gridKw <= Math.max(0, -spare) + 1e-9, `${month} ${m} ${now.gridKw}`);
+    }
+  }
+});
+
 test('a fault cuts output only while it lasts', () => {
   const fault = [{ kind: 'inverter_off' as const, startsAt: noon, endsAt: noon + 7_200_000 }];
   assert.equal(readLive(site, noon + 60_000, fault).solarKw, 0);

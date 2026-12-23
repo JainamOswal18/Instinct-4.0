@@ -5,7 +5,8 @@ import type { ReactNode } from 'react';
 import { Icon, type IconName } from '@/ui/icons';
 import { Brand, TopRight, useMe, Wait } from '@/ui/parts';
 
-const NAV: [IconName, string, string][] = [['home', 'Today', '/ops'], ['people', 'Homes', '/ops/homes'], ['tool', 'Visits and installs', '/ops/visits'], ['box', 'Materials and prices', '/ops/materials'], ['help', 'Requests', '/ops/tickets']];
+/** The last name is the short one for the phone's tab bar. */
+const NAV: [IconName, string, string, string][] = [['home', 'Today', '/ops', 'Today'], ['people', 'Homes', '/ops/homes', 'Homes'], ['tool', 'Visits and installs', '/ops/visits', 'Visits'], ['box', 'Materials and prices', '/ops/materials', 'Prices'], ['help', 'Requests', '/ops/tickets', 'Requests']];
 
 export default function OpsLayout({ children }: { children: ReactNode }) {
   const path = usePathname() ?? '';
@@ -14,8 +15,8 @@ export default function OpsLayout({ children }: { children: ReactNode }) {
   const on = (href: string) => (href === '/ops' ? path === href : path.startsWith(href) || (href === '/ops/homes' && path.startsWith('/ops/sites')));
   return (
     <div className="ops">
-      <aside><Brand href="/ops" /><nav aria-label="Main" className="opsnav">{NAV.map(([i, t, href]) => <Link key={href} href={href} className={`nav${on(href) ? ' on' : ''}`} aria-current={on(href) ? 'page' : undefined}><Icon name={i} />{t}</Link>)}</nav></aside>
-      <div className="opsmain"><div style={{ display: 'flex', marginBottom: 12 }}><TopRight me={me} /></div><main>{children}</main></div>
+      <aside><Brand href="/ops" /><nav aria-label="Main" className="opsnav tabs">{NAV.map(([i, t, href, short]) => <Link key={href} href={href} className={`nav${on(href) ? ' on' : ''}`} aria-current={on(href) ? 'page' : undefined}><Icon name={i} /><span className="long">{t}</span><span className="short">{short}</span></Link>)}</nav></aside>
+      <div className="opsmain hastabs"><div className="opstop" style={{ display: 'flex', marginBottom: 12 }}><TopRight me={me} /></div><main>{children}</main></div>
     </div>
   );
 }

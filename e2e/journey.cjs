@@ -1,7 +1,7 @@
-/** Walks one home from sign-up to a cleared fault in a real browser. Run it on demo data only. */
+/** Walks one home from sign-up to a cleared fault in a real browser. PHONE=1 runs both sides at phone size. Run it on demo data only. */
 const L=require('./lib.cjs');const mail='walk'+Date.now()%1e6;const N='Walk '+[...String(Date.now()).slice(-5)].map(d=>'abcdefghij'[d]).join('');const A=(process.env.API_URL||'http://localhost:4000')+'/v1';
 const J=async(t,m,p,b)=>{const r=await fetch(A+p,{method:m,headers:{'x-client':'mobile','content-type':'application/json',...(t?{authorization:'Bearer '+t}:{})},body:b?JSON.stringify(b):undefined});const j=await r.json();if(!r.ok)throw Error(p+JSON.stringify(j));return j};
-(async()=>{const b=await L.open();const c=await L.page(b),o=await L.page(b);const s=t=>console.log('ok',t);try{
+(async()=>{const b=await L.open();const [w,h]=process.env.PHONE?[390,844]:[1440,900];const c=await L.page(b,w,h),o=await L.page(b,w,h);const send=()=>process.env.PHONE?o.tap('Send',true):o.tap('Send to customer');const s=t=>console.log('ok',t);try{
 await c.go('/start?bill=5795');await c.tap('Next: your bill');await c.see('Enter a 6-digit PIN code');s('empty step is stopped');
 await c.put('PIN code','411038');await c.put('Street and area','Kothrud, Pune');await c.tap('Next: your bill');await c.see('Add your electricity bill');
 await c.see('₹3,850 to ₹4,450');s('estimate from the site bill');
@@ -13,13 +13,13 @@ await c.tap('You can contact me');await c.tap('Book my visit');await c.see('We a
 await o.login('ops');await o.tap(N);await o.see('Book a site visit');await o.tap('Rohan Patil');await o.tap('Book it');await o.see('Visit booked');s('visit booked');
 const r=(await J(null,'POST','/login',{email:'rohan@demo.eaasnexus.in',password:L.PW})).token;const job=async k=>(await J(r,'GET','/jobs')).jobs.find(x=>x.customer===N&&x.kind===k&&x.status==='booked');
 await J(r,'PUT','/visits/'+(await job('survey')).id+'/survey',{roofLengthM:7.5,roofWidthM:4.2,roofType:'Concrete',shade:'None',wiring:'Good',earthing:true,meterReading:5,agreedServices:['Solar'],batteryKwh:0,notes:'All clear.'});
-await o.go('/ops');await o.tap(N);await o.see('₹4,053');await o.tap('Send to customer');await o.see('Plan with customer');s('plan sent at ₹4,053');
+await o.go('/ops');await o.tap(N);await o.see('₹4,053');await send();await o.see('Plan with customer');s('plan sent at ₹4,053');
 await c.go('/app');await c.tap('Review my plan');await c.see('Sign your agreement');await c.tap('Ask for a change');await c.put('What would you like','Can we do four years?');await c.tap('Send to the team');await c.see('We are pricing your plan');s('customer asked for a change');
-await o.go('/ops');await o.tap(N);await o.see('Can we do four years?');await o.see('₹4,053');await o.tap('Send to customer');await o.see('Plan with customer');
+await o.go('/ops');await o.tap(N);await o.see('Can we do four years?');await o.see('₹4,053');await send();await o.see('Plan with customer');
 await c.go('/app/review');await c.tap('4 years');await c.see('₹4,499');await c.put('Your full name',N);await c.put('PAN','abcde1234f');await c.tap('I have read');await c.tap('Accept and pay');await c.see('First month');await c.tap('Pay ₹4,499',true);await c.see('Test payment');await c.tap('Test a failed payment');await c.see('did not go through');await c.tap('Pay ₹4,499',true);await c.see('Payment received');s('failed payment, then paid');
 await o.go('/ops');await o.tap(N);await o.see('Book the installation');await o.evaluate(()=>[...document.querySelectorAll('fieldset .chip')][1].click());await o.tap('Rohan Patil');await o.tap('Book it');await o.see('Not confirmed yet');
 const i=(await job('install')).id;for(let k=0;k<5;k++)await J(r,'POST','/visits/'+i+'/steps/'+k);
-await c.go('/app');await c.see('From your roof');s('live');
+await c.go('/app');await c.see('Your roof');s('live');
 await o.go('/ops');await o.go('/ops/homes');await o.tap(N);await o.see('Simulated meter');await o.tap('Stop the inverter');await o.see('Clear the fault');await c.go('/app');await c.see('We found a problem');await c.shot('wfault');await c.go('/app/care');await c.see('We are on it');s('fault reached the customer');
 await c.go('/app/help');await c.tap('Ask',true);await c.waitForFunction(()=>/Written by AI|An automatic answer/.test(document.body.innerText),{timeout:25000});s('advisor: '+await c.evaluate(()=>document.body.innerText.match(/Written by AI|An automatic answer/)[0]));
 await c.goto(L.B+'/ops');await c.waitForFunction(()=>location.pathname==='/app');s('customer kept out of operations');
