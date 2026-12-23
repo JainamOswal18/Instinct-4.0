@@ -13,6 +13,8 @@ export interface LineItem {
   label: string;
   quantity: number;
   unitCost: number;
+  /** Years until scrap value, where it differs from the policy (a battery ages faster than panels). */
+  usefulLifeYears?: number;
 }
 
 export interface PricingPolicy {
@@ -83,6 +85,16 @@ export const SUBSIDY_MIN_MONTHS = 60;
 export const UNITS_PER_KW_MONTH = 120;
 
 export * from './tariff.ts';
+export * from './energy.ts';
+
+/** Battery sizes on offer. Costs are fitted-price assumptions and need supplier quotes. */
+export const BATTERY_OPTIONS: LineItem[] = [5, 10].map((kwh) => ({
+  sku: `BAT-${kwh}`,
+  label: `Battery, ${kwh} kWh, fitted`,
+  quantity: 1,
+  unitCost: kwh * 15_000,
+  usefulLifeYears: 10,
+}));
 
 export class PricingError extends Error {}
 
@@ -108,15 +120,17 @@ export function equipmentCost(items: LineItem[]): number {
 }
 
 /** What the equipment is worth to us if we take it back after `months`. Never negative. */
-export function redeployValue(cost: number, months: number, policy: PricingPolicy = DEFAULT_POLICY): number {
-  const age = Math.min(months / 12 / policy.usefulLifeYears, 1);
-  const bookValue = cost * (1 - (1 - policy.scrapRate) * age);
+export function redeployValue(items: LineItem[], months: number, policy: PricingPolicy = DEFAULT_POLICY): number {
+  const bookValue = items.reduce((sum, item) => {
+    const age = Math.min(months / 12 / (item.usefulLifeYears ?? policy.usefulLifeYears), 1);
+    return sum + item.quantity * item.unitCost * (1 - (1 - policy.scrapRate) * age);
+  }, 0);
   return Math.max(0, bookValue * policy.redeployRate - policy.removalCost);
 }
 
 /** Take-back value we can count on: the subsidised share of the equipment is left out. */
-function ownShareValue(cost: number, netCost: number, months: number, policy: PricingPolicy): number {
-  return cost === 0 ? 0 : redeployValue(cost, months, policy) * (netCost / cost);
+function ownShareValue(items: LineItem[], cost: number, netCost: number, months: number, policy: PricingPolicy): number {
+  return cost === 0 ? 0 : redeployValue(items, months, policy) * (netCost / cost);
 }
 
 function monthlyRate(policy: PricingPolicy): number {
@@ -145,7 +159,7 @@ export function quote(input: QuoteInput, policy: PricingPolicy = DEFAULT_POLICY)
   const netCost = cost - subsidy;
   const rate = monthlyRate(policy);
   const upkeep = (cost * policy.annualUpkeepRate) / 12 + policy.monthlyServiceCost;
-  const residual = ownShareValue(cost, netCost, lockInMonths, policy);
+  const residual = ownShareValue(input.items, cost, netCost, lockInMonths, policy);
   const toRecover = netCost * (1 + policy.marginRate) - residual / (1 + rate) ** lockInMonths;
 
   const baseFee = Math.ceil(toRecover / annuity(rate, lockInMonths) + upkeep);
@@ -183,6 +197,6 @@ export function exitFee(input: QuoteInput, monthsServed: number, policy: Pricing
   const rate = monthlyRate(policy);
   const upkeep = (q.equipmentCost * policy.annualUpkeepRate) / 12 + policy.monthlyServiceCost;
   const owed = (q.baseFee - upkeep) * annuity(rate, remaining) + q.redeployValueAtEnd / (1 + rate) ** remaining;
-  const worthNow = ownShareValue(q.equipmentCost, q.netCost, monthsServed, policy);
+  const worthNow = ownShareValue(input.items, q.equipmentCost, q.netCost, monthsServed, policy);
   return Math.max(0, Math.round(owed - worthNow));
 }

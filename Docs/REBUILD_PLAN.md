@@ -61,6 +61,21 @@ Fixed formulas in `packages/pricing`, never AI. The fee recovers equipment, upke
 
 All costs and rates are starting assumptions until checked against sources. Gemini may summarise engineer notes, comment on photos and explain a plan. It never sets a price.
 
+## Energy rules
+
+- **Monthly cutoff.** Each month, solar covers the customer's use first. Units left at month end belong to the company. Nothing carries over and there is no seasonal discount. Example: 800 made and 600 used leaves 200 for the company.
+- **Shortfall.** The customer buys any other units from the DISCOM at its normal rates.
+- **Sizing.** Systems are sized to the lower-use season, within roof space and sanctioned load, so little is left over.
+- **To confirm.** Ordinary net metering may carry unused credit forward on the customer's DISCOM bill. Taking it each month needs a suitable DISCOM arrangement, simulated in the demo.
+
+## Battery
+
+- Optional: none, 5 kWh or 10 kWh. The customer picks what should stay on in a power cut, and Operations confirms the size.
+- Operations sets the share kept for power cuts. The rest covers evening use.
+- It is priced like other equipment, but ages over 10 years instead of 15.
+- It is sold as backup power. Under monthly netting it does not lower the bill.
+- For the grid, it stores midday solar and lowers evening demand. For the sample home on a sunny day, 5 kWh with 30% kept back cuts 6 to 11 pm demand from 5.0 to 2.1 units.
+
 ## Output promise
 
 Each contract states how many units a year the system will make. If it makes less than 99% of that, the shortfall comes off the customer's bill. The stated figure must allow for a poor weather year and panel ageing. The rate per missing unit and the exclusions, such as new shade, are still to be set.

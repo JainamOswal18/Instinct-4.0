@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_POLICY, PricingError, exitFee, equipmentCost, quote, redeployValue, sizeSolar, MSEDCL_HOME_2026 as T, gridSaving, homeBill, unitsFromBill } from '../src/index.ts';
+import { DEFAULT_POLICY, PricingError, exitFee, equipmentCost, quote, redeployValue, sizeSolar, MSEDCL_HOME_2026 as T, gridSaving, homeBill, unitsFromBill, BATTERY_OPTIONS } from '../src/index.ts';
 import type { QuoteInput } from '../src/index.ts';
 
 const home: QuoteInput = {
@@ -54,7 +54,7 @@ test('exit fee falls to zero by the end of the lock-in', () => {
 });
 
 test('take-back value is never negative', () => {
-  assert.equal(redeployValue(10_000, 120), 0);
+  assert.equal(redeployValue([{ sku: 'X', label: 'Small', quantity: 1, unitCost: 10_000 }], 120), 0);
 });
 
 test('the subsidised share is not counted as resale value', () => {
@@ -95,4 +95,15 @@ test('solar removes the dearest units first', () => {
 test('government support is refused below five years', () => {
   assert.throws(() => at(48, { subsidy: 78_000 }), PricingError);
   assert.ok(at(60, { subsidy: 78_000 }).monthlyFee < at(60).monthlyFee);
+});
+
+test('a battery adds to the fee, and more for the larger one', () => {
+  const [none, five, ten] = [[], [BATTERY_OPTIONS[0]], [BATTERY_OPTIONS[1]]].map((b) => at(60, { items: [...home.items, ...b] }).monthlyFee);
+  assert.ok(none < five && five < ten);
+});
+
+test('faster ageing lowers take-back value and raises the fee', () => {
+  const battery = BATTERY_OPTIONS[0];
+  const slow = { ...battery, usefulLifeYears: 15 };
+  assert.ok(at(60, { items: [battery] }).monthlyFee > at(60, { items: [slow] }).monthlyFee);
 });
