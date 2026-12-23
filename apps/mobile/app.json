@@ -3,8 +3,8 @@
     "name": "EaaS Nexus", "slug": "eaasnexus", "version": "2.0.0", "orientation": "portrait", "scheme": "eaasnexus", "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
     "ios": { "bundleIdentifier": "com.eaasnexus.app", "supportsTablet": true },
-    "android": { "package": "com.eaasnexus.app", "adaptiveIcon": { "foregroundImage": "./assets/adaptive.png", "backgroundColor": "#1746D1" } },
+    "android": { "package": "com.eaasnexus.app", "blockedPermissions": ["android.permission.RECORD_AUDIO", "android.permission.SYSTEM_ALERT_WINDOW"], "adaptiveIcon": { "foregroundImage": "./assets/adaptive.png", "backgroundColor": "#1746D1" } },
     "web": { "bundler": "metro", "output": "single", "favicon": "./assets/icon.png" },
-    "plugins": ["expo-router", "expo-secure-store", "expo-font", ["expo-image-picker", { "cameraPermission": "Take photos of the site for your visit.", "photosPermission": "Choose photos of the site for your visit." }]]
+    "plugins": ["expo-router", "expo-secure-store", "expo-font", ["expo-image-picker", { "cameraPermission": "Take photos of the site for your visit.", "microphonePermission": false, "photosPermission": "Choose photos of the site for your visit." }]]
   }
 }
