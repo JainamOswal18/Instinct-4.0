@@ -78,11 +78,11 @@ All costs and rates are starting assumptions until checked against sources. Gemi
 
 ## Output promise
 
-Each contract states how many units a year the system will make. If it makes less than 99% of that, the shortfall comes off the customer's bill. The stated figure must allow for a poor weather year and panel ageing. The rate per missing unit and the exclusions, such as new shade, are still to be set.
+Each contract states how many units a year the system will make. If it makes less than 99% of that, the shortfall comes off the customer's bill. The stated figure must allow for a poor weather year and panel ageing. For now each missing unit is worth ₹8, up to one month's fee. Exclusions, such as new shade, are still to be set.
 
 ## Phases
 
-Each phase ends with something that can be shown.
+Phases 1 to 3 are built, along with most of 4. Each phase ends with something that can be shown.
 
 1. **Foundation**: pricing engine (done), shared contract, new database, sign-in, roles, status flow, seeded demo data with reset.
 2. **Sell**: website and estimate, photo upload, engineer visit form that works offline, deal desk, plan review, agreement, mock payment.

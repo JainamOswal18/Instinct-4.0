@@ -14,11 +14,13 @@
     "web": "npm run dev -w @eaas/web",
     "demo:reset": "npm run seed -w @eaas/api",
     "test": "npm test -w @eaas/pricing && npm test -w @eaas/contract && npm test -w @eaas/api",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test:journey": "node e2e/journey.cjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "puppeteer-core": "*"
   },
   "overrides": {
     "react": "19.3.0",

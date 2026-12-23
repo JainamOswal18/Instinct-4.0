@@ -50,3 +50,15 @@ node_modules
 .next
 .data
 next-env.d.ts
+
+e2e/shots/
+
+# Leftovers of the old apps: local keys and deployment links only
+/server/
+/web-app/
+/mobile/
+
+# Never commit keys
+.env
+.env.*
+!.env.example
