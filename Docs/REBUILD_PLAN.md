@@ -61,6 +61,10 @@ Fixed formulas in `packages/pricing`, never AI. The fee recovers equipment, upke
 
 All costs and rates are starting assumptions until checked against sources. Gemini may summarise engineer notes, comment on photos and explain a plan. It never sets a price.
 
+## Output promise
+
+Each contract states how many units a year the system will make. If it makes less than 99% of that, the shortfall comes off the customer's bill. The stated figure must allow for a poor weather year and panel ageing. The rate per missing unit and the exclusions, such as new shade, are still to be set.
+
 ## Phases
 
 Each phase ends with something that can be shown.
