@@ -86,6 +86,9 @@ export const UNITS_PER_KW_MONTH = 120;
 
 export * from './tariff.ts';
 export * from './energy.ts';
+export * from './meter.ts';
+export * from './estimate.ts';
+export * from './promise.ts';
 
 /** Battery sizes on offer. Costs are fitted-price assumptions and need supplier quotes. */
 export const BATTERY_OPTIONS: LineItem[] = [5, 10].map((kwh) => ({

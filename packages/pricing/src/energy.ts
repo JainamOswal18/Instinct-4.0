@@ -32,6 +32,8 @@ export interface BatteryConfig {
 export interface DayResult {
   gridImport: number[];
   gridExport: number[];
+  /** Battery charge at the end of each hour; zeros without a battery. */
+  stored: number[];
   /** Units drawn from the grid between 6 pm and 11 pm. */
   eveningImport: number;
   totalExport: number;
@@ -56,12 +58,14 @@ export function simulateDay(solar: number[], use: number[], battery?: BatteryCon
   let stored = floor;
   let gridImport: number[] = [];
   let gridExport: number[] = [];
+  let storedByHour: number[] = [];
   let losses = 0;
 
   // The first pass only settles the overnight charge; the second is the day we report.
   for (let pass = 0; pass < 2; pass++) {
     gridImport = [];
     gridExport = [];
+    storedByHour = [];
     losses = 0;
     const start = stored;
     for (let h = 0; h < 24; h++) {
@@ -77,10 +81,11 @@ export function simulateDay(solar: number[], use: number[], battery?: BatteryCon
       }
       gridImport.push(need);
       gridExport.push(spare);
+      storedByHour.push(stored);
     }
     losses = sum(solar) + sum(gridImport) - sum(use) - sum(gridExport) - (stored - start);
   }
-  return { gridImport, gridExport, eveningImport: sum(gridImport.slice(18, 23)), totalExport: sum(gridExport), losses };
+  return { gridImport, gridExport, stored: storedByHour, eveningImport: sum(gridImport.slice(18, 23)), totalExport: sum(gridExport), losses };
 }
 
 function sum(values: number[]): number {
