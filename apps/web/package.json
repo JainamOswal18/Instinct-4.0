@@ -15,7 +15,8 @@
     "next": "^16.5.3",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "swr": "^2.5.1"
+    "swr": "^2.5.1",
+    "@eaas/api": "*"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",

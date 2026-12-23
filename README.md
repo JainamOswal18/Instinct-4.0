@@ -43,6 +43,12 @@ With `DATABASE_URL` empty, the API uses a database file on your computer, so the
 
 On a phone, the app looks for the API on the computer running Expo. Set `EXPO_PUBLIC_API_URL` to use another address.
 
+## Deploy it
+
+Deploy `apps/web` as one Vercel project, with `apps/web` as its root directory. The site serves the API too. Set `DATABASE_URL`, and `GEMINI_API_KEY` for the advisor and bill reading.
+
+Create the tables and demo data once by running `npm run demo:reset` with `DATABASE_URL` set. Point the phone app at the site with `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_WEB_URL`.
+
 ## Check it
 
 ```sh

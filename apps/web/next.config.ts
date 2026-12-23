@@ -1,10 +1,12 @@
 import path from 'node:path';
 import type { NextConfig } from 'next';
 
-const api = process.env.API_URL ?? 'http://localhost:4000';
+/** Locally the API runs by itself. Deployed, this site serves it from src/pages/api. */
+const api = process.env.API_URL ?? (process.env.VERCEL ? '/api' : 'http://localhost:4000');
 
 const config: NextConfig = {
-  transpilePackages: ['@eaas/contract', '@eaas/pricing'],
+  transpilePackages: ['@eaas/api', '@eaas/contract', '@eaas/pricing'],
+  serverExternalPackages: ['pg', '@electric-sql/pglite'],
   turbopack: { root: path.join(import.meta.dirname, '../..') },
   // The browser only ever talks to this site, so the sign-in cookie stays first-party.
   rewrites: async () => [{ source: '/v1/:path*', destination: `${api}/v1/:path*` }],

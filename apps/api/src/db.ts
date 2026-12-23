@@ -12,8 +12,10 @@ export interface Db extends Sql {
   close(): Promise<void>;
 }
 
-export async function openDb(url?: string, dataDir?: string): Promise<Db> {
+/** `prepare: false` skips creating tables, for servers that start often. */
+export async function openDb(url?: string, dataDir?: string, { prepare = true } = {}): Promise<Db> {
   const db = url ? await openPostgres(url) : await openEmbedded(dataDir);
+  if (!prepare) return db;
   await db.tx(async (sql) => {
     for (const statement of SCHEMA_SQL.split(/;\s*\n/).filter((s) => s.trim())) await sql.q(statement);
   });

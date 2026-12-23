@@ -8,7 +8,7 @@ import { Thread } from '@/ui/Thread';
 import { DealDesk } from './DealDesk';
 
 export default function OpsSite() {
-  const { id } = useParams<{ id: string }>();
+  const { id } = useParams<{ id: string }>()!;
   const { data: site, error } = useApi<Site>(`/sites/${id}`, { refreshInterval: 15_000 });
   if (!site) return <Wait error={error} />;
   return site.status === 'VISIT_DONE' ? <DealDesk site={site} /> : <Overview site={site} />;

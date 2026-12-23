@@ -8,7 +8,7 @@ import { Brand, TopRight, useMe, Wait } from '@/ui/parts';
 const NAV: [IconName, string, string][] = [['home', 'Today', '/ops'], ['people', 'Homes', '/ops/homes'], ['tool', 'Visits and installs', '/ops/visits'], ['box', 'Materials and prices', '/ops/materials'], ['help', 'Requests', '/ops/tickets']];
 
 export default function OpsLayout({ children }: { children: ReactNode }) {
-  const path = usePathname();
+  const path = usePathname() ?? '';
   const me = useMe('ops');
   if (!me) return <Wait />;
   const on = (href: string) => (href === '/ops' ? path === href : path.startsWith(href) || (href === '/ops/homes' && path.startsWith('/ops/sites')));
