@@ -1,9 +1,10 @@
 'use client';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BACKUP_KWH, CHOICES, LOCK_INS, SERVICES, SignupRequest, SLOTS, type BillDetails, type Service } from '@eaas/contract';
-import { estimate, homeBill, MSEDCL_HOME_2026, unitsFromBill } from '@eaas/pricing';
-import { api, ApiFail, base64, inr, longDate, nextDays, refresh, shrink, years } from '@/lib/api';
+import { homeBill, MSEDCL_HOME_2026, unitsFromBill } from '@eaas/pricing';
+import { useEstimate } from '@/lib/estimate';
+import { api, ApiFail, base64, forget, inr, longDate, nextDays, shrink, years } from '@/lib/api';
 import { Icon } from '@/ui/icons';
 import { Brand, Chips, Field, ThemeButton, useAction } from '@/ui/parts';
 
@@ -43,17 +44,17 @@ export default function Start() {
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(SAVED) ?? 'null');
-      if (saved) { setF({ ...EMPTY, ...saved.f }); setStep(Math.min(saved.step, 5)); }
+      if (saved) { setF({ ...EMPTY, ...saved.f, visitDay: nextDays(2, 6).includes(saved.f?.visitDay) ? saved.f.visitDay : '' }); setStep(Math.min(saved.step, 5)); }
     } catch {}
     const fromSite = Number(new URLSearchParams(location.search).get('bill'));
-    if (fromSite > 0) { setBill(String(fromSite)); set({ units: String(unitsFromBill(fromSite, MSEDCL_HOME_2026)) }); }
+    if (fromSite > 0) { history.replaceState(null, '', location.pathname); setBill(String(fromSite)); set({ units: String(unitsFromBill(fromSite, MSEDCL_HOME_2026)) }); }
     setReady(true);
   }, []);
   useEffect(() => { if (ready) try { localStorage.setItem(SAVED, JSON.stringify({ f, step })); } catch {} }, [f, step, ready]);
 
   const units = Number(f.units);
   const load = Number(f.load);
-  const guess = useMemo(() => (units > 0 && f.services.includes('Solar') && f.existingSolar === 'No' ? estimate({ monthlyUnits: Math.round(units), sanctionedLoadKw: load >= 0.5 ? load : undefined, batteryKwh: f.backup, lockInMonths: f.months }) : null), [units, load, f.services, f.existingSolar, f.backup, f.months]);
+  const guess = useEstimate(units > 0 && f.services.includes('Solar') && f.existingSolar === 'No' ? { monthlyUnits: Math.round(units), sanctionedLoadKw: load >= 0.5 ? load : undefined, batteryKwh: f.backup, lockInMonths: f.months } : null);
   const saving = guess ? Math.round(guess.saving / 50) * 50 : 0;
 
   const request = () => ({
@@ -82,7 +83,7 @@ export default function Start() {
     localStorage.removeItem(SAVED);
     // The account exists now, so a failed photo must not block it. Home asks for anything missing.
     for (const [kind, p] of Object.entries(photos)) if (p) await api(`/sites/${siteId}/photos`, 'POST', { kind, ...p }).catch(() => {});
-    await refresh();
+    await forget();
     router.replace('/app');
   });
 

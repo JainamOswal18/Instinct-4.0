@@ -13,7 +13,7 @@ export default function Energy() {
   const [period, setPeriod] = useState<(typeof PERIODS)[number]>('week');
   const on = isRunning(site);
   const { data, error, load } = useApi<Data>(on ? `/sites/${site.id}/energy?period=${period}` : null, 60_000);
-  if (!on) return <Screen><T head size={32} w={600}>Your energy</T><T color="mute">Your readings start when your system is switched on.</T></Screen>;
+  if (!on) return <Screen><T head size={32} w={600}>Your energy</T><T color="mute">{site.status === 'ENDED' ? 'Your plan has ended, so there are no new readings.' : 'Your readings start when your system is switched on.'}</T></Screen>;
   const top = data ? Math.max(1, ...data.bars.flatMap((b) => [b.made, b.used])) : 1;
   return (
     <Screen refresh={load}>

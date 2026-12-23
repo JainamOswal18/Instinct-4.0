@@ -59,7 +59,9 @@ export async function flush(): Promise<void> {
         if (code === 'OFFLINE' || code === 'SIGN_IN' || code === 'SERVER' || code === 'UNAVAILABLE' || code === 'TOO_MANY') break;
         stuck.add(t.visitId);
         const { fields, message } = e as ApiFail;
-        await AsyncStorage.setItem(t.key, JSON.stringify({ ...t, problem: Object.values(fields)[0] ?? message }));
+        const problem = Object.values(fields ?? {})[0] ?? (fields ? message : 'This photo could not be read from the phone. Take it again.');
+        // It may have been removed while it was being sent.
+        if (await AsyncStorage.getItem(t.key)) await AsyncStorage.setItem(t.key, JSON.stringify({ ...t, problem }));
       }
       await tell();
     }

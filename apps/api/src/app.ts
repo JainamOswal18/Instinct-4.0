@@ -1,6 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
-  AcceptRequest, AskRequest, BillFileRequest, BookVisitRequest, ChangeRequest, EstimateRequest, FaultRequest, LoginRequest, MaterialUpdate, MessageRequest, PayRequest,
+  AcceptRequest, AskRequest, BillFileRequest, BookVisitRequest, ChangeRequest, EndRequest, EstimateRequest, FaultRequest, LoginRequest, MaterialUpdate, MessageRequest, PayRequest,
   PhotoRequest, PlanRequest, PolicyUpdate, ProfileUpdate, RescheduleRequest, SignupRequest, StaffRequest, SurveyRequest, TicketRequest, TicketUpdate, panelSpace,
   type ApiError, type Role,
 } from '@eaas/contract';
@@ -35,13 +35,16 @@ function tokenOf(req: Request): string | null {
 /** Slows down password guessing and form spam. Per server, which is enough for this stage. */
 function limiter(max: number, minutes: number) {
   const seen = new Map<string, { n: number; until: number }>();
-  return (key: string) => {
+  const hit = (key: string) => {
     const now = Date.now();
     if (seen.size > 5000) for (const [k, v] of seen) if (v.until < now) seen.delete(k);
     const entry = seen.get(key);
     if (!entry || entry.until < now) seen.set(key, { n: 1, until: now + minutes * 60_000 });
     else if (++entry.n > max) throw new Fail('TOO_MANY', `Too many tries. Wait ${minutes} minutes and try again.`);
   };
+  /** Takes back a try that turned out fine. */
+  const undo = (key: string) => { const e = seen.get(key); if (e) e.n--; };
+  return Object.assign(hit, { undo });
 }
 
 export function createApp(ctx: Ctx) {
@@ -56,6 +59,8 @@ export function createApp(ctx: Ctx) {
   }, v1);
 
   const loginLimit = limiter(10, 15);
+  /** Wrong passwords from one place, whatever the email. High enough for a shared office or venue. */
+  const placeLimit = limiter(100, 15);
   const signupLimit = limiter(20, 60);
   const billLimit = limiter(10, 60);
   const askLimit = limiter(30, 60);
@@ -102,11 +107,15 @@ export function createApp(ctx: Ctx) {
   });
   v1.post('/login', async (req, res) => {
     const input = read(LoginRequest, req.body);
-    loginLimit(`${req.ip}:${input.email}`);
+    const who = `${req.ip}:${input.email}`;
+    loginLimit(who);
+    placeLimit(req.ip ?? '');
     const [row] = await ctx.db.q('select * from nexus.users where email = $1', [input.email]);
     // Same work and same words either way, so nobody can tell which emails have accounts.
     const ok = await checkPassword(input.password, row?.password_hash ?? `${'00'.repeat(16)}:${'00'.repeat(32)}`);
     if (!row || !ok) throw new Fail('SIGN_IN', 'That email and password do not match');
+    loginLimit.undo(who);
+    placeLimit.undo(req.ip ?? '');
     signedIn(req, res, await startSession(ctx, ctx.db, row.id), { role: row.role });
   });
   v1.post('/logout', async (req, res) => {
@@ -118,12 +127,14 @@ export function createApp(ctx: Ctx) {
   // ---- Everyone signed in
   const publicUser = ({ orgId: _, ...u }: User) => u;
   on('get', '/me', 'any', async (_req, user) => {
-    const news = await ctx.db.q('select id, title, body, link, read, at from nexus.notifications where user_id = $1 order by id desc limit 30', [user.id]);
+    const news = await ctx.db.q('select id, title, body, link, read, at from nexus.notifications where user_id = $1 order by at desc, id desc limit 30', [user.id]);
     return { user: publicUser(user), notifications: news, unread: news.filter((n) => !n.read).length };
   });
   on('post', '/me/read', 'any', (_req, user) => ctx.db.q('update nexus.notifications set read = true where user_id = $1', [user.id]).then(() => undefined));
   on('patch', '/me', 'any', async (req, user) => {
     const { phone, language, ...prefs } = read(ProfileUpdate, req.body);
+    // Bills already due keep the choice that applied then.
+    if (prefs.autopay !== undefined) await run.bringAllBillsUpToDate(ctx, { customerId: user.id });
     const [row] = await ctx.db.q('update nexus.users set phone = coalesce($1, phone), language = coalesce($2, language), prefs = prefs || $3::jsonb where id = $4 returning *', [
       phone ?? null, language ?? null, JSON.stringify(prefs), user.id,
     ]);
@@ -134,11 +145,12 @@ export function createApp(ctx: Ctx) {
     const rows = await ctx.db.q(
       `select s.id, s.status, s.address, s.services, s.created_at, s.visit_day, s.visit_slot, c.name customer,
          (select max(h.at) from nexus.status_history h where h.site_id = s.id) moved_at,
-         (select count(*)::int from nexus.tickets t where t.site_id = s.id and t.status <> 'Fixed') open_tickets
+         (select count(*)::int from nexus.tickets t where t.site_id = s.id and t.status <> 'Fixed') open_tickets,
+         (select min(t.created_at) from nexus.tickets t where t.site_id = s.id and t.status <> 'Fixed') ticket_at
        from nexus.sites s join nexus.users c on c.id = s.customer_id
-       where ($1 = 'CUSTOMER' and s.customer_id = $2) or ($1 in ('OPERATIONS','ADMIN') and s.org_id = $3) or ($1 = 'ENGINEER' and exists (select 1 from nexus.visits v where v.site_id = s.id and v.engineer_id = $2 and v.status <> 'cancelled'))
+       where ($1 = 'CUSTOMER' and s.customer_id = $2) or ($1 in ('OPERATIONS','ADMIN') and s.org_id = $3) or ($1 = 'ENGINEER' and exists (select 1 from nexus.visits v where v.site_id = s.id and v.engineer_id = $2 and ${journey.ENGINEER_SEES}))
        order by s.created_at desc limit 500`, [user.role, user.id, user.orgId]);
-    return { sites: rows.map((s) => ({ id: s.id, status: s.status, address: s.address, services: s.services, customer: s.customer, createdAt: s.created_at, movedAt: s.moved_at, visitDay: s.visit_day, visitSlot: s.visit_slot, openTickets: s.open_tickets })) };
+    return { sites: rows.map((s) => ({ id: s.id, status: s.status, address: s.address, services: s.services, customer: s.customer, createdAt: s.created_at, movedAt: s.moved_at, visitDay: s.visit_day, visitSlot: s.visit_slot, openTickets: s.open_tickets, ticketAt: s.ticket_at })) };
   });
   on('get', '/sites/:id', 'any', (req, user) => siteView(ctx, user, id(req)));
   on('post', '/sites/:id/photos', 'any', (req, user) => journey.addPhoto(ctx, user, id(req), read(PhotoRequest, req.body)));
@@ -197,6 +209,7 @@ export function createApp(ctx: Ctx) {
       join nexus.users e on e.id = v.engineer_id join nexus.users c on c.id = s.customer_id where s.org_id = $1 and v.status <> 'cancelled' order by v.status, v.day desc limit 200`, [user.orgId]),
   }));
   on('get', '/ops/money', OPS, async (_req, user) => {
+    await run.bringAllBillsUpToDate(ctx, { orgId: user.orgId! });
     const [m] = await ctx.db.q(
       `select coalesce(sum(i.total) filter (where i.paid_at is not null),0)::int collected, coalesce(sum(i.total) filter (where i.paid_at is null and i.due_at < $2 and s.status in ('LIVE','ENDED')),0)::int overdue
        from nexus.invoices i join nexus.contracts c on c.id = i.contract_id join nexus.sites s on s.id = c.site_id where s.org_id = $1`, [user.orgId, ctx.now()]);
@@ -208,7 +221,8 @@ export function createApp(ctx: Ctx) {
   on('post', '/sites/:id/quote', OPS, (req, user) => journey.quoteOnly(ctx, user, id(req), read(PlanRequest, req.body)));
   on('put', '/sites/:id/plan', OPS, (req, user) => journey.savePlan(ctx, user, id(req), read(PlanRequest, req.body), false));
   on('post', '/sites/:id/plan/send', OPS, (req, user) => journey.savePlan(ctx, user, id(req), read(PlanRequest, req.body), true));
-  on('post', '/sites/:id/end', OPS, (req, user) => journey.endSite(ctx, user, id(req), read(ChangeRequest, req.body).note));
+  on('post', '/sites/:id/restart', OPS, (req, user) => journey.restartSite(ctx, user, id(req)));
+  on('post', '/sites/:id/end', OPS, (req, user) => run.endSite(ctx, user, id(req), read(EndRequest, req.body)));
   on('post', '/sites/:id/fault', OPS, (req, user) => run.setFault(ctx, user, id(req), read(FaultRequest, req.body).kind));
   on('delete', '/sites/:id/fault', OPS, (req, user) => run.setFault(ctx, user, id(req), null));
 
@@ -224,6 +238,9 @@ export function createApp(ctx: Ctx) {
   on('put', '/ops/policy', ['ADMIN'], async (req, user) => {
     await ctx.db.q('insert into nexus.policies (policy, by_user, at) values ($1,$2,$3)', [JSON.stringify(read(PolicyUpdate, req.body)), user.id, ctx.now()]);
   });
+  on('get', '/ops/staff', ['ADMIN'], async (_req, user) => ({
+    staff: await ctx.db.q("select u.id, u.name, u.email, u.phone, u.role, (select count(*)::int from nexus.visits v where v.engineer_id = u.id and v.status = 'booked') booked from nexus.users u where u.org_id = $1 and u.role <> 'CUSTOMER' order by u.role, u.name", [user.orgId]),
+  }));
   on('post', '/ops/staff', ['ADMIN'], async (req, user) => {
     const s = read(StaffRequest, req.body);
     const [row] = await ctx.db.q('insert into nexus.users (org_id, role, name, email, phone, password_hash) values ($1,$2,$3,$4,$5,$6) on conflict (email) do nothing returning id', [user.orgId, s.role, s.name, s.email, s.phone, await hashPassword(s.password)]);

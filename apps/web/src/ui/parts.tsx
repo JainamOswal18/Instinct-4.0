@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
-import { api, ApiFail, refresh, shortDate, useApi, type Me } from '@/lib/api';
+import { api, ApiFail, refresh, shortDate, useApi, type Me, forget } from '@/lib/api';
 import { Icon, Logo } from './icons';
 
 export function Brand({ href = '/' }: { href?: string }) {
@@ -76,8 +76,8 @@ export function TopRight({ me, children }: { me: Me; children?: ReactNode }) {
         {children}
         <button type="button" className="nav" style={{ width: '100%', borderTop: '1px solid var(--line)', borderRadius: 0 }} onClick={async () => {
           await api('/logout', 'POST').catch(() => {});
+          await forget();
           router.push('/login');
-          refresh();
         }}>Sign out</button>
       </Menu>
     </div>
@@ -85,7 +85,7 @@ export function TopRight({ me, children }: { me: Me; children?: ReactNode }) {
 }
 
 /** Sends people to sign in, or to their own part of the app. Null until we know who they are. */
-export function useMe(allowed: 'customer' | 'ops'): Me | null {
+export function useMe(allowed: 'customer' | 'ops'): { me: Me | null; error?: ApiFail } {
   const router = useRouter();
   const { data, error } = useApi<Me>('/me', { refreshInterval: 20_000 });
   const mine = data && (allowed === 'customer' ? data.user.role === 'CUSTOMER' : data.user.role === 'OPERATIONS' || data.user.role === 'ADMIN');
@@ -93,7 +93,7 @@ export function useMe(allowed: 'customer' | 'ops'): Me | null {
     if (error?.code === 'SIGN_IN') router.replace('/login');
     else if (data && !mine) router.replace(homeOf(data.user.role));
   }, [data, error, mine, router]);
-  return mine ? data : null;
+  return { me: mine ? data : null, error: error?.code === 'SIGN_IN' ? undefined : error };
 }
 export const homeOf = (role: string) => (role === 'CUSTOMER' ? '/app' : role === 'ENGINEER' ? '/engineer' : '/ops');
 
@@ -151,6 +151,9 @@ export function useAction() {
 export function Wait({ error }: { error?: Error }) {
   return <div className="wrap"><p role="status" className={error ? 'bad' : 'mute'}>{error ? error.message : 'Loading…'}</p>{error && <button type="button" className="b2" style={{ marginTop: 12 }} onClick={() => refresh()}>Try again</button>}</div>;
 }
+
+/** Shown over the last known figures when they have stopped updating. */
+export const Stale = ({ error }: { error?: Error }) => (error ? <p role="status" className="sunt" style={{ padding: '10px 18px', textAlign: 'center' }}>Not updating. {error.message}</p> : null);
 
 export function Dialog({ title, open, onClose, children }: { title: string; open: boolean; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);

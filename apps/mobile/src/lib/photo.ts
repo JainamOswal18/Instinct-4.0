@@ -19,10 +19,11 @@ export async function takePhoto(): Promise<{ data: string } | null> {
 }
 
 /** Saves a photo for the queue. Browsers have no files, so previews keep it inline. */
-export function keepFile(data: string): { file?: string; data?: string } {
+export async function keepFile(data: string): Promise<{ file?: string; data?: string }> {
   if (Platform.OS === 'web') return { data };
   const name = `photo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
-  new File(Paths.document, name).write(data, { encoding: 'base64' });
+  // Waits until the photo is really on the phone, so a full disk is reported and never lost quietly.
+  await new File(Paths.document, name).write(data, { encoding: 'base64' });
   return { file: name };
 }
 export const readFile = (name: string) => new File(Paths.document, name).base64();

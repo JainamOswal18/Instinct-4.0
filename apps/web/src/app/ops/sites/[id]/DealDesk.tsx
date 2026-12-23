@@ -2,17 +2,17 @@
 import { useEffect, useState } from 'react';
 import type { PlanRequest } from '@eaas/contract';
 import { standardItems } from '@eaas/pricing';
-import { api, ApiFail, inr, longDate, useApi, years, type Draft, type Maths, type Site } from '@/lib/api';
+import { api, ApiFail, inr, longDate, years, type Draft, type Maths, type Site } from '@/lib/api';
 import { Area, Chips, useAction, Wait } from '@/ui/parts';
 
 interface Quoted { maths: Maths; grid: { without: { evening: number; exported: number }; chosen: { evening: number; exported: number } } }
 const BATTERIES = [0, 5, 10] as const;
 
 export function DealDesk({ site }: { site: Site }) {
-  // Loaded once, so a background refresh never overwrites what someone is typing.
-  const { data, error } = useApi<Draft>(`/sites/${site.id}/plan`, { revalidateOnFocus: false, revalidateIfStale: false });
+  // Always read fresh when opened, then left alone, so a refresh never overwrites what someone is typing.
   const [first, setFirst] = useState<Draft | null>(null);
-  useEffect(() => { if (data && !first) setFirst(data); }, [data, first]);
+  const [error, setError] = useState<ApiFail>();
+  useEffect(() => { let gone = false; api<Draft>(`/sites/${site.id}/plan`).then((d) => { if (!gone) setFirst(d); }).catch((e: ApiFail) => { if (!gone) setError(e); }); return () => { gone = true; }; }, [site.id]);
   return first ? <Desk site={site} draft={first} /> : <Wait error={error} />;
 }
 
@@ -23,6 +23,7 @@ function Desk({ site, draft }: { site: Site; draft: Draft }) {
   const [problem, setProblem] = useState('');
   const [saved, setSaved] = useState(false);
   useEffect(() => {
+    if (!r.items.length) { setQ(null); setProblem('Choose at least one thing to fit.'); return; }
     let stale = false;
     const timer = setTimeout(() => {
       api<Quoted>(`/sites/${site.id}/quote`, 'POST', r).then((x) => { if (!stale) { setQ(x); setProblem(''); } }).catch((e: ApiFail) => { if (!stale) setProblem(e.message); });
@@ -33,9 +34,9 @@ function Desk({ site, draft }: { site: Site; draft: Draft }) {
   const has = (sku: string) => r.items.some((i) => i.sku === sku);
   const battery = has('BAT-10') ? 10 : has('BAT-5') ? 5 : 0;
   /** Rebuilds the standard list when the size or services change. */
-  const rebuild = (kw: number, bat: number, cooling: boolean, ev: boolean) => set({ systemKw: kw, items: standardItems({ solarKw: kw, batteryKwh: bat, cooling, ev }).map(({ sku, quantity }) => ({ sku, quantity })) });
+  const rebuild = (kw: number, bat: number, cooling: boolean, ev: boolean) => set({ systemKw: kw, ...(kw ? {} : { subsidy: 0 }), items: standardItems({ solarKw: kw, batteryKwh: bat, cooling, ev }).map(({ sku, quantity }) => ({ sku, quantity })) });
   const build = (c: { kw?: number; bat?: number; cooling?: boolean; ev?: boolean }) => rebuild(c.kw ?? r.systemKw, c.bat ?? battery, c.cooling ?? has('AC-15'), c.ev ?? has('EV-7'));
-  const lastChange = site.history.findLast((h) => h.status === 'VISIT_DONE' && h.note)?.note;
+  const lastChange = site.history.findLast((h) => h.status === 'VISIT_DONE');
   const m = q?.maths;
   const quote = m?.quotes[r.lockInMonths];
   const save = (send: boolean) => act.run(() => api(`/sites/${site.id}/plan${send ? '/send' : ''}`, send ? 'POST' : 'PUT', r)).then((ok) => setSaved(ok && !send));
@@ -45,7 +46,7 @@ function Desk({ site, draft }: { site: Site; draft: Draft }) {
     <div className="col" style={{ gap: 20 }}>
       <div className="row" style={{ gap: 12, alignItems: 'flex-end' }}><div style={{ marginRight: 'auto' }}><h1>Price the plan for {site.customer.name}</h1><p className="mute" style={{ marginTop: 6 }}>{site.address}. {v ? `Site visit by ${v.engineer}, ${longDate(v.day)}.` : ''}</p></div><button type="button" className="b2 hide-s" disabled={act.busy || !m || Boolean(problem)} onClick={() => save(false)}>{saved ? 'Draft saved' : 'Save draft'}</button><button type="button" className="b1 hide-s" disabled={act.busy || !quote || Boolean(problem)} onClick={() => save(true)}>Send to customer</button></div>
       {act.message}{problem && <p role="alert" className="panel badt bad" style={{ padding: '14px 18px', fontWeight: 600 }}>{problem}</p>}
-      {lastChange && <p className="panel sunt" style={{ padding: '14px 18px' }}><strong>{site.customer.name} asked for a change:</strong> {lastChange}</p>}
+      {lastChange?.note && <p className="panel sunt" style={{ padding: '14px 18px' }}>{lastChange.by === site.customer.name ? <><strong>{site.customer.name} asked for a change:</strong> {lastChange.note}</> : lastChange.note}</p>}
       <div className="row" style={{ gap: '36px 44px', alignItems: 'flex-start' }}>
         <div className="col" style={{ flex: '3 1 min(480px, 100%)', minWidth: 0, gap: 28 }}>
           <section className="col" style={{ gap: 14 }}><h2>What we fit</h2>

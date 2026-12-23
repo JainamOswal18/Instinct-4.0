@@ -18,10 +18,10 @@ export default function Review() {
   const [pan, setPan] = useState('');
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState('');
-  if (site.status !== 'PLAN_SENT' || !plan) return <div className="wrap col" style={{ gap: 14 }}><h1>No plan to review right now</h1><Link className="b1" href="/app">See where things are</Link></div>;
+  if (site.status !== 'PLAN_SENT' || !plan) return <div className="wrap col" style={{ gap: 14 }}><h1>{site.contract ? 'You accepted this plan' : 'No plan to review right now'}</h1><p>{site.contract ? `Signed on ${shortDate(site.contract.signedAt)}. Your price and terms are under My plan.` : site.status === 'VISIT_DONE' ? 'We are working on your price. You get a notification when it is ready.' : 'Your plan appears here after the site visit.'}</p><Link className="b1" href={site.contract ? '/app/plan' : '/app'}>{site.contract ? 'See my plan' : 'See where things are'}</Link></div>;
   const months = picked ?? plan.lockInMonths;
   const o = plan.options.find((x) => x.months === months) ?? plan.options[0];
-  const visit = site.visits.find((v) => v.kind === 'survey');
+  const visit = site.visits.findLast((v) => v.kind === 'survey' && v.completedAt);
   const total = o.fee + plan.billAfter;
   return (
     <>
@@ -34,7 +34,7 @@ export default function Review() {
           <section className="col" style={{ gap: 14 }}><h2 style={{ fontSize: 28 }}>Choose your lock-in</h2><p className="mute">Longer costs less each month.</p><div role="group" aria-label="Lock-in" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(110px,1fr))', gap: 10 }}>{plan.options.map((x) => <button key={x.months} type="button" className="chip" aria-pressed={x.months === o.months} style={{ minHeight: 76, borderRadius: 18, textAlign: 'left', padding: '10px 16px' }} onClick={() => setPicked(x.months)}><strong style={{ display: 'block', fontSize: 20 }}>{years(x.months)}</strong>{inr(x.fee)}</button>)}</div></section>
           <section className="col" style={{ gap: 12 }}><h2 style={{ fontSize: 28 }}>Your monthly energy cost</h2>
             <table><thead><tr><th scope="col"><span className="sr">Cost</span></th><th scope="col" className="n">Today</th><th scope="col" className="n">With this plan</th></tr></thead><tbody><tr><th scope="row">{site.profile.discom} bill</th><td className="n">{inr(plan.billBefore)}</td><td className="n">{inr(plan.billAfter)}</td></tr><tr><th scope="row">EaaS Nexus subscription</th><td className="n">₹0</td><td className="n">{inr(o.fee)}</td></tr></tbody><tfoot><tr><th scope="row">Total</th><td className="n">{inr(plan.billBefore)}</td><td className="n">{inr(total)}</td></tr></tfoot></table>
-            <p style={{ fontSize: 21, fontWeight: 600, color: o.saving > 0 ? 'var(--teal)' : undefined }}>{o.saving > 0 ? `You keep about ${inr(o.saving)} more each month` : `You pay about ${inr(-o.saving)} more each month${plan.batteryKwh ? ', for backup power' : ''}`}</p><p className="mute small">Based on {site.monthlyUnits} units a month at MSEDCL&rsquo;s 2026-27 home rates. This changes if your use or the rates change.</p></section>
+            <p style={{ fontSize: 21, fontWeight: 600, color: o.saving > 0 ? 'var(--teal)' : undefined }}>{o.saving > 0 ? `You keep about ${inr(o.saving)} more each month` : `You pay about ${inr(-o.saving)} more each month${plan.batteryKwh ? ', for backup power' : plan.systemKw ? '' : ', for the add-ons'}`}</p><p className="mute small">Based on {site.monthlyUnits} units a month at MSEDCL&rsquo;s 2026-27 home rates. This changes if your use or the rates change.</p></section>
           <section className="col" style={{ gap: 4 }}><h2 style={{ fontSize: 28, marginBottom: 6 }}>What we fit</h2>{plan.items.map((i) => <div key={i.label} className="kv"><span>{i.label}</span><strong>{i.quantity}</strong></div>)}</section>
         </div>
         <aside className="col" style={{ flex: '1 1 min(340px, 100%)', gap: 28 }}>

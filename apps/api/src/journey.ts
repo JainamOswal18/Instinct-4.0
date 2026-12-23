@@ -3,7 +3,7 @@ import {
   BACKUP_KWH, canMove, INSTALL_STEPS, panelSpace, SurveyRequest, type AcceptRequest, type PlanRequest, type SignupRequest, type Status, type Survey,
 } from '@eaas/contract';
 import {
-  BATTERY_OPTIONS, DEFAULT_POLICY, estimate, exitFee, gridSaving, homeBill, MSEDCL_HOME_2026, PricingError, promisedUnitsPerYear, quote, simulateDay, sizeSolar,
+  BATTERY_OPTIONS, DEFAULT_POLICY, estimate, exitFee, gridSaving, homeBill, istDate, MSEDCL_HOME_2026, PricingError, promisedUnitsPerYear, quote, simulateDay, sizeSolar,
   standardItems, UNITS_PER_KW_MONTH, type Costs, type LineItem, type PricingPolicy, type Quote,
 } from '@eaas/pricing';
 import type { z } from 'zod';
@@ -12,13 +12,16 @@ import type { Row, Sql } from './db.ts';
 
 export const batteryFor = (kwh: number, reserve: number) => (kwh ? { capacityKwh: kwh, reserve, maxPowerKw: kwh / 2, efficiency: 0.9 } : undefined);
 
+/** An engineer sees a home while a visit is booked, and for a week after, so late work can still be sent. */
+export const ENGINEER_SEES = "(v.status = 'booked' or (v.status = 'done' and v.completed_at > now() - interval '7 days'))";
+
 /** The one place that decides who can see a site. Hidden sites look like missing ones. */
 export async function siteFor(sql: Sql, user: User, id: string): Promise<Row> {
   const [site] = await sql.q(
     `select s.*, c.name customer_name, c.phone customer_phone, c.email customer_email, c.language customer_language
      from nexus.sites s join nexus.users c on c.id = s.customer_id where s.id = $1 and (
        ($2 = 'CUSTOMER' and s.customer_id = $3) or ($2 in ('OPERATIONS','ADMIN') and s.org_id = $4)
-       or ($2 = 'ENGINEER' and exists (select 1 from nexus.visits v where v.site_id = s.id and v.engineer_id = $3 and v.status <> 'cancelled')))`,
+       or ($2 = 'ENGINEER' and exists (select 1 from nexus.visits v where v.site_id = s.id and v.engineer_id = $3 and ${ENGINEER_SEES})))`,
     [id, user.role, user.id, user.orgId],
   );
   if (!site) throw new Fail('NOT_FOUND', 'We could not find that home');
@@ -36,14 +39,19 @@ export async function move(sql: Sql, now: Date, site: Row, to: Status, by: User 
   site.status = to;
 }
 
+/** The rough price shown before a plan exists. Only solar homes get one. */
+const firstGuess = (h: Pick<SignupRequest, 'services' | 'monthlyUnits' | 'batteryKwh'> & { lockInMonths: number; profile: Pick<SignupRequest['profile'], 'existingSolar' | 'sanctionedLoadKw'> }, policy: PricingPolicy, costs: Costs) =>
+  h.services.includes('Solar') && h.profile.existingSolar === 'No'
+    ? estimate({ monthlyUnits: h.monthlyUnits, sanctionedLoadKw: h.profile.sanctionedLoadKw, batteryKwh: h.batteryKwh, lockInMonths: h.lockInMonths }, policy, costs)
+    : null;
+
 export async function signup(ctx: Ctx, input: SignupRequest): Promise<{ token: string; siteId: string }> {
-  const hash = await hashPassword(input.password);
   const now = ctx.now();
+  notPast(now, input.visitDay, 'visitDay');
+  const hash = await hashPassword(input.password);
   const { policy, costs } = await pricing(ctx.db);
   const batteryKwh = input.services.includes('Battery') ? input.batteryKwh || BACKUP_KWH[1] : 0;
-  const guess = input.services.includes('Solar') && input.profile.existingSolar === 'No'
-    ? estimate({ monthlyUnits: input.monthlyUnits, sanctionedLoadKw: input.profile.sanctionedLoadKw, batteryKwh, lockInMonths: input.lockInMonths }, policy, costs)
-    : null;
+  const guess = firstGuess({ ...input, batteryKwh: batteryKwh as 0 | 5 | 10 }, policy, costs);
   return ctx.db.tx(async (sql) => {
     const [org] = await sql.q('select id from nexus.organisations order by created_at limit 1');
     if (!org) throw new Fail('UNAVAILABLE', 'Sign-up is not open yet');
@@ -89,16 +97,21 @@ export async function addPhoto(ctx: Ctx, user: User, siteId: string, photo: { ki
 
 /** 2027-01-04 as Monday 4 January. */
 const spoken = (day: string) => new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`)).replace(',', '');
+const notPast = (now: Date, day: string, field: string) => { if (day < istDate(now.getTime())) throw new Fail('BAD_INPUT', 'Pick a day that has not passed', { [field]: 'Pick a day that has not passed' }); };
 const VISIT_NAME: Record<string, string> = { survey: 'Site visit', install: 'Installation', service: 'Service visit' };
 
 export async function bookVisit(ctx: Ctx, user: User, siteId: string, req: { engineerId: string; day: string; slot: string }): Promise<void> {
+  notPast(ctx.now(), req.day, 'day');
   await ctx.db.tx(async (sql) => {
+    // Two people booking at once take turns, so a home never gets two visits of one kind.
+    await sql.q('select id from nexus.sites where id = $1 for update', [siteId]);
     const site = await siteFor(sql, user, siteId);
     const kind = ['ESTIMATED', 'PHOTOS_SENT', 'VISIT_BOOKED'].includes(site.status) ? 'survey' : ['PAID', 'INSTALLING'].includes(site.status) ? 'install' : site.status === 'LIVE' ? 'service' : null;
     if (!kind) throw new Fail('WRONG_STEP', 'There is nothing to visit for at this step');
     const [engineer] = await sql.q("select id, name from nexus.users where id = $1 and role = 'ENGINEER' and org_id = $2", [req.engineerId, user.orgId]);
     if (!engineer) throw new Fail('BAD_INPUT', 'Pick an engineer', { engineerId: 'Pick an engineer from your team' });
-    const [open] = await sql.q("select id from nexus.visits where site_id = $1 and kind = $2 and status = 'booked'", [siteId, kind]);
+    const [open] = await sql.q("select id, engineer_id from nexus.visits where site_id = $1 and kind = $2 and status = 'booked'", [siteId, kind]);
+    if (open && open.engineer_id !== engineer.id) await notify(sql, ctx.now(), [open.engineer_id], `${VISIT_NAME[kind]}: ${site.customer_name}`, 'This visit was given to someone else.', '/jobs');
     if (open) await sql.q('update nexus.visits set engineer_id = $1, day = $2, slot = $3, confirmed = false where id = $4', [engineer.id, req.day, req.slot, open.id]);
     else await sql.q('insert into nexus.visits (site_id, kind, engineer_id, day, slot, created_at) values ($1,$2,$3,$4,$5,$6)', [siteId, kind, engineer.id, req.day, req.slot, ctx.now()]);
     if (['ESTIMATED', 'PHOTOS_SENT'].includes(site.status)) await move(sql, ctx.now(), site, 'VISIT_BOOKED', user);
@@ -110,12 +123,16 @@ export async function bookVisit(ctx: Ctx, user: User, siteId: string, req: { eng
 async function visitFor(sql: Sql, user: User, visitId: string): Promise<{ visit: Row; site: Row }> {
   const [visit] = await sql.q('select * from nexus.visits where id = $1', [visitId]);
   if (!visit) throw new Fail('NOT_FOUND', 'We could not find that visit');
+  // Said before the access check, because a called-off visit no longer lets the engineer see the home.
+  if (visit.status === 'cancelled' && visit.engineer_id === user.id) throw new Fail('WRONG_STEP', 'This visit was called off, so there is nothing more to do');
   const site = await siteFor(sql, user, visit.site_id);
+  if (visit.status === 'cancelled') throw new Fail('WRONG_STEP', 'This visit was called off');
   if (user.role === 'ENGINEER' && visit.engineer_id !== user.id) throw new Fail('NOT_FOUND', 'We could not find that visit');
   return { visit, site };
 }
 
 export async function answerVisit(ctx: Ctx, user: User, visitId: string, change?: { day: string; slot: string }): Promise<void> {
+  if (change) notPast(ctx.now(), change.day, 'day');
   await ctx.db.tx(async (sql) => {
     const { visit, site } = await visitFor(sql, user, visitId);
     if (visit.status !== 'booked') throw new Fail('WRONG_STEP', 'This visit is already finished');
@@ -136,9 +153,10 @@ export async function submitSurvey(ctx: Ctx, user: User, visitId: string, survey
       throw new Fail('WRONG_STEP', 'This visit was already sent with different answers');
     }
     await sql.q("update nexus.visits set data = $1, status = 'done', completed_at = $2 where id = $3", [JSON.stringify(survey), ctx.now(), visitId]);
-    await sql.q('update nexus.sites set services = $1, battery_kwh = $2 where id = $3', [
-      JSON.stringify(survey.agreedServices), survey.agreedServices.includes('Battery') ? survey.batteryKwh || 5 : 0, site.id,
-    ]);
+    const batteryKwh = survey.agreedServices.includes('Battery') ? survey.batteryKwh || 5 : 0;
+    const { policy, costs } = await pricing(sql);
+    const guess = firstGuess({ services: survey.agreedServices, profile: site.profile, monthlyUnits: site.monthly_units, batteryKwh: batteryKwh as 0 | 5 | 10, lockInMonths: site.lock_in_months }, policy, costs);
+    await sql.q('update nexus.sites set services = $1, battery_kwh = $2, estimate = $3 where id = $4', [JSON.stringify(survey.agreedServices), batteryKwh, JSON.stringify(guess), site.id]);
     await move(sql, ctx.now(), site, 'VISIT_DONE', user);
     await notify(sql, ctx.now(), await staffIds(sql, site.org_id), 'Visit done', `Price the plan for ${site.customer_name}`, `/ops/sites/${site.id}`);
     await notify(sql, ctx.now(), [site.customer_id], 'Your visit is done', 'We are pricing your plan now.', '/app');
@@ -174,7 +192,8 @@ export async function finishService(ctx: Ctx, user: User, visitId: string, note:
     const now = ctx.now();
     await sql.q("update nexus.visits set status = 'done', completed_at = $1, data = $2 where id = $3", [now, JSON.stringify({ note }), visitId]);
     await sql.q('update nexus.faults set ends_at = $1 where site_id = $2 and ends_at is null', [now, site.id]);
-    const fixed = await sql.q("update nexus.tickets set status = 'Fixed', updated_at = $1 where site_id = $2 and kind = 'Problem' and status <> 'Fixed' returning id", [now, site.id]);
+    // The meter shows whether a fault we found is gone. A problem the customer reported stays open until our team has checked it.
+    const fixed = await sql.q("update nexus.tickets set status = case when automatic then 'Fixed' else 'Working on it' end, updated_at = $1 where site_id = $2 and kind = 'Problem' and status <> 'Fixed' returning id", [now, site.id]);
     for (const t of fixed) await sql.q('insert into nexus.ticket_messages (ticket_id, by_user, body, at) values ($1,$2,$3,$4)', [t.id, user.id, note, now]);
     await notify(sql, now, [site.customer_id], 'Service visit finished', note, '/app/care');
   });
@@ -195,7 +214,7 @@ const batterySize = (items: { sku: string }[]) => Math.max(0, ...items.map((i) =
 export interface PlanMaths {
   items: LineItem[];
   policy: PricingPolicy;
-  quotes: Record<string, Quote & { exitAfter24: number }>;
+  quotes: Record<string, Quote & { exitAfter24: number; offered?: boolean }>;
   billBefore: number;
   billAfter: number;
   batteryKwh: number;
@@ -208,12 +227,13 @@ export function workOut(site: Row, req: Pick<PlanRequest, 'items' | 'systemKw' |
     if (!cost) throw new Fail('BAD_INPUT', `${sku} is not in the materials list`);
     return { sku, quantity, ...cost };
   });
+  if (req.subsidy > 0 && !req.systemKw) throw new Fail('BAD_INPUT', 'Government support is only for solar');
   const covered = req.systemKw * UNITS_PER_KW_MONTH;
   const quotes: PlanMaths['quotes'] = {};
   try {
     for (const months of new Set([...req.offeredMonths, req.lockInMonths])) {
       const input = { items, subsidy: req.subsidy, lockInMonths: months, gridCostAvoided: gridSaving(site.monthly_units, covered, MSEDCL_HOME_2026) };
-      quotes[months] = { ...quote(input, policy), exitAfter24: exitFee(input, 24, policy) };
+      quotes[months] = { ...quote(input, policy), exitAfter24: exitFee(input, 24, policy), offered: req.offeredMonths.includes(months) };
     }
   } catch (e) {
     if (e instanceof PricingError) throw new Fail('BAD_INPUT', e.message);
@@ -245,7 +265,7 @@ export async function planDraft(ctx: Ctx, user: User, siteId: string) {
   const space = visit ? panelSpace(visit.data) : 0;
   const kw = site.services.includes('Solar') ? sizeSolar(site.monthly_units, Math.min(space / 2, site.profile.sanctionedLoadKw, 10)) : 0;
   const request: PlanRequest = last
-    ? { items: last.items.map((i: LineItem) => ({ sku: i.sku, quantity: i.quantity })), systemKw: last.system_kw, batteryReserve: last.battery_reserve, subsidy: last.subsidy, lockInMonths: last.lock_in_months, offeredMonths: Object.keys(last.quotes).map(Number), message: last.message }
+    ? { items: last.items.map((i: LineItem) => ({ sku: i.sku, quantity: i.quantity })), systemKw: last.system_kw, batteryReserve: last.battery_reserve, subsidy: last.subsidy, lockInMonths: last.lock_in_months, offeredMonths: Object.keys(last.quotes).filter((m) => last.quotes[m].offered !== false).map(Number).slice(0, 6), message: last.message }
     : {
         items: standardItems({ solarKw: kw, batteryKwh: site.battery_kwh, cooling: site.services.includes('Cooling'), ev: site.services.includes('EV charging') }, costs).map(({ sku, quantity }) => ({ sku, quantity })),
         systemKw: kw, batteryReserve: 0.3, subsidy: 0, lockInMonths: site.lock_in_months, offeredMonths: [36, 48, 60, 72], message: '',
@@ -300,8 +320,11 @@ export async function acceptPlan(ctx: Ctx, user: User, siteId: string, req: z.in
     const now = ctx.now();
     await move(sql, now, site, 'ACCEPTED', user);
     await sql.q("update nexus.plans set status = 'accepted', lock_in_months = $1 where id = $2", [req.lockInMonths, plan.id]);
+    // From here the home has what the plan says, whatever was asked for at the start.
+    const has = (sku: string) => plan.items.some((i: LineItem) => i.sku === sku);
+    const services = [plan.system_kw > 0 && 'Solar', plan.battery_kwh > 0 && 'Battery', has('AC-15') && 'Cooling', has('EV-7') && 'EV charging'].filter(Boolean);
     // Only the last four characters of the PAN are kept.
-    await sql.q('update nexus.sites set identity = $1 where id = $2', [JSON.stringify({ panLast4: req.pan.slice(-4), givenAt: now.toISOString() }), siteId]);
+    await sql.q('update nexus.sites set identity = $1, services = $2, battery_kwh = $3 where id = $4', [JSON.stringify({ panLast4: req.pan.slice(-4), givenAt: now.toISOString() }), JSON.stringify(services), plan.battery_kwh, siteId]);
     const [contract] = await sql.q(
       'insert into nexus.contracts (site_id, plan_id, lock_in_months, base_fee, gst, monthly_fee, signed_name, signed_at) values ($1,$2,$3,$4,$5,$6,$7,$8) returning *',
       [siteId, plan.id, req.lockInMonths, q.baseFee, q.gst, q.monthlyFee, req.signedName, now],
@@ -319,35 +342,55 @@ export const feeLines = (c: Row) => [{ label: 'Monthly subscription', amount: c.
 
 export function exitFeeNow(plan: Row, contract: Row, now: Date): number {
   const input = { items: plan.items, subsidy: plan.subsidy, lockInMonths: contract.lock_in_months, gridCostAvoided: 0 };
-  return exitFee(input, contract.starts_at ? monthsBetween(contract.starts_at, now) : 0, plan.policy);
+  // Each month is billed on its first day, so the month in progress is already charged.
+  return exitFee(input, contract.starts_at ? Math.min(monthsBetween(contract.starts_at, now) + 1, contract.lock_in_months) : 0, plan.policy);
+}
+
+export async function callOffVisits(sql: Sql, now: Date, site: Row): Promise<void> {
+  const off = await sql.q("update nexus.visits set status = 'cancelled' where site_id = $1 and status = 'booked' returning engineer_id, kind", [site.id]);
+  for (const v of off) await notify(sql, now, [v.engineer_id], `${VISIT_NAME[v.kind]}: ${site.customer_name}`, 'This visit was called off. Do not go.', '/jobs');
 }
 
 export async function cancelSite(ctx: Ctx, user: User, siteId: string, note: string): Promise<void> {
   await ctx.db.tx(async (sql) => {
     const site = await siteFor(sql, user, siteId);
-    const wasPaid = site.status === 'PAID';
+    const wasPaid = site.status === 'PAID' || site.status === 'INSTALLING';
     await move(sql, ctx.now(), site, 'CANCELLED', user, note);
-    await sql.q("update nexus.visits set status = 'cancelled' where site_id = $1 and status = 'booked'", [siteId]);
-    await notify(sql, ctx.now(), [site.customer_id, ...(await staffIds(sql, site.org_id))], 'Cancelled', wasPaid ? `${note} The first month needs to be refunded.` : note, `/ops/sites/${siteId}`);
+    await callOffVisits(sql, ctx.now(), site);
+    await notify(sql, ctx.now(), [site.customer_id], 'Your plan was cancelled', `${isStaff(user) ? `${note} ` : ''}${wasPaid ? 'We will refund your first month.' : 'You owe nothing.'}`, '/app');
+    await notify(sql, ctx.now(), await staffIds(sql, site.org_id), `Cancelled: ${site.customer_name}`, wasPaid ? `${note} The first month needs to be refunded.` : note, `/ops/sites/${siteId}`);
   });
 }
 
-/** Ends a live plan. Leaving early adds the exit fee as a last bill. */
-export async function endSite(ctx: Ctx, user: User, siteId: string, note: string): Promise<{ fee: number }> {
+/**
+ * Starts a home again after it was cancelled or has ended, keeping its details and photos.
+ * Once money has been paid the old home stays as a record, and a new one is opened beside it.
+ */
+export async function restartSite(ctx: Ctx, user: User, siteId: string): Promise<{ siteId: string }> {
   return ctx.db.tx(async (sql) => {
+    const now = ctx.now();
     const site = await siteFor(sql, user, siteId);
-    const [contract] = await sql.q('select * from nexus.contracts where site_id = $1', [siteId]);
-    await move(sql, ctx.now(), site, 'ENDED', user, note);
-    const [plan] = await sql.q('select * from nexus.plans where id = $1', [contract.plan_id]);
-    const fee = exitFeeNow(plan, contract, ctx.now());
-    await sql.q('update nexus.contracts set ended_at = $1 where id = $2', [ctx.now(), contract.id]);
-    if (fee > 0) {
-      await sql.q(
-        `insert into nexus.invoices (contract_id, number, lines, total, issued_at, due_at) select $1, max(number) + 1, $2, $3, $4, $5 from nexus.invoices where contract_id = $1`,
-        [contract.id, JSON.stringify([{ label: 'Early exit fee', amount: fee }]), fee, ctx.now(), new Date(ctx.now().getTime() + 14 * 86_400_000)],
-      );
+    if (site.status !== 'CANCELLED' && site.status !== 'ENDED') throw new Fail('WRONG_STEP', 'This home is still running');
+    const [newer] = await sql.q('select id from nexus.sites where customer_id = $1 and created_at > $2 limit 1', [site.customer_id, site.created_at]);
+    if (newer) throw new Fail('WRONG_STEP', 'This customer has already started again');
+    const bills = await sql.q('select i.paid_at from nexus.invoices i join nexus.contracts c on c.id = i.contract_id where c.site_id = $1', [siteId]);
+    if (site.status === 'ENDED' && bills.some((b) => !b.paid_at)) throw new Fail('WRONG_STEP', 'There are unpaid bills on the last plan. Settle those first.');
+    const kinds = await sql.q("select distinct kind from nexus.photos where site_id = $1 and kind in ('roof','meter')", [siteId]);
+    const next = kinds.length === 2 ? 'PHOTOS_SENT' : 'ESTIMATED';
+    let id = siteId;
+    if (site.status === 'CANCELLED' && !bills.some((b) => b.paid_at)) {
+      await move(sql, now, site, next, user, 'Started again');
+      await sql.q("update nexus.plans set status = 'replaced' where site_id = $1", [siteId]);
+      await sql.q('delete from nexus.contracts where site_id = $1', [siteId]);
+    } else {
+      const [copy] = await sql.q(
+        `insert into nexus.sites (org_id, customer_id, status, address, pin, monthly_units, services, battery_kwh, lock_in_months, profile, estimate, visit_day, visit_slot, created_at)
+         select org_id, customer_id, $2, address, pin, monthly_units, services, battery_kwh, lock_in_months, profile, estimate, visit_day, visit_slot, $3 from nexus.sites where id = $1 returning id`, [siteId, next, now]);
+      id = copy.id;
+      await sql.q("insert into nexus.photos (site_id, kind, mime, data, by_user, at) select $2, kind, mime, data, by_user, at from nexus.photos where site_id = $1 and kind in ('roof','meter','switchboard','parking')", [siteId, id]);
+      await sql.q('insert into nexus.status_history (site_id, to_status, by_user, note, at) values ($1,$2,$3,$4,$5)', [id, next, user.id, 'Started again', now]);
     }
-    await notify(sql, ctx.now(), [site.customer_id], 'Your plan has ended', fee ? `The exit fee is ${rupees(fee)}.` : 'There is no exit fee.', '/app/bills');
-    return { fee };
+    await notify(sql, now, [site.customer_id], 'We have started again', 'Your details and photos are still here. We will book a new visit.', '/app');
+    return { siteId: id };
   });
 }

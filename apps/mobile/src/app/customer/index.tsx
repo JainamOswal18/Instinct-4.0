@@ -4,18 +4,34 @@ import { Linking, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 import type { Status } from '@eaas/contract';
-import { api, inr, longDate, monthName, shortDate, useApi, type Invoice, type Live, type Site } from '@/lib/api';
+import { api, inr, longDate, nextDays, monthName, shortDate, useApi, type Invoice, type Live, type Site } from '@/lib/api';
 import { Icon, Logo } from '@/lib/icons';
 import { takePhoto } from '@/lib/photo';
-import { isRunning, useSite } from '@/lib/site';
+import { isRunning, systemName, useSite } from '@/lib/site';
 import { Box, Button, Input, Pick, Row, Screen, T, useAction, useTheme, Wait } from '@/lib/ui';
 
 export default function Home() {
   const { site } = useSite();
   if (isRunning(site)) return <Running />;
+  if (site.status === 'ENDED') return <Ended />;
   return site.status === 'PLAN_SENT' && site.plan ? <Review /> : <Journey />;
 }
 const Old = () => (useSite().old ? <T size={16} color="mute">No connection. Showing what we last saved.</T> : null);
+
+function Ended() {
+  const { site, reload } = useSite();
+  const { data: money } = useApi<{ invoices: Invoice[] }>(`/sites/${site.id}/invoices`, 30_000);
+  const owed = money?.invoices.filter((i) => !i.paidAt).reduce((n, i) => n + i.total, 0) ?? 0;
+  return (
+    <Screen refresh={reload}>
+      <Old />
+      <T head size={32} w={600}>Your plan has ended</T>
+      <T>It ended on {longDate(site.contract!.endedAt!)}. We call you to agree a day to take the equipment away, and your home runs on the grid as it did before.</T>
+      {owed > 0 ? <Box tone="tint" style={{ gap: 12 }}><T w={600}>Left to pay</T><T size={30} w={600}>{inr(owed)}</T><Button label="See my bills" onPress={() => router.navigate('/customer/bills')} /></Box> : money && <T w={600} color="teal">All your bills are settled.</T>}
+      <Button quiet label="Send us a message" onPress={() => router.navigate('/customer/care')} />
+    </Screen>
+  );
+}
 
 function Running() {
   const { site, reload } = useSite();
@@ -28,7 +44,7 @@ function Running() {
   const plan = site.plan!;
   const saving = plan.billBefore - plan.billAfter - site.contract!.fee;
   const visit = site.visits.findLast((v) => v.status === 'booked');
-  const title = site.status === 'ENDED' ? 'Your plan has ended' : now.fault ? 'We found a problem' : now.solarKw > now.useKw ? 'Your roof is running the house' : now.solarKw > 0.05 ? 'Your roof is helping out' : now.batteryKwh > 0 && now.gridKw < now.useKw - 0.05 ? 'Your battery is running the house' : 'The grid is running the house';
+  const title = now.fault ? 'We found a problem' : !site.plan!.systemKw ? 'Everything is running' : now.solarKw > now.useKw ? 'Your roof is running the house' : now.solarKw > 0.05 ? 'Your roof is helping out' : now.batteryKwh > 0 && now.gridKw < now.useKw / 2 ? 'Your battery is running the house' : 'The grid is running the house';
   const top = Math.max(1, ...now.today.solar);
   const x = (h: number) => (h / 24) * 350;
   const y = (v: number) => 122 - (v / top) * 100;
@@ -43,13 +59,13 @@ function Running() {
         </Svg>
       </View>}>
       <Old />
-      <Row gap={8}>{([['From roof', now.solarKw], ['Home using', now.useKw], [now.gridKw < 0 ? 'To the grid' : 'From grid', Math.abs(now.gridKw)]] as const).map(([t, v]) => <View key={t} style={{ flex: 1 }}><T size={15} color="mute">{t}</T><T size={22} w={600}>{v.toFixed(2)} kW</T></View>)}</Row>
+      <Row gap={8}>{([['From roof', now.solarKw], ['Home using', now.useKw], [now.gridKw < 0 ? 'To the grid' : 'From grid', Math.abs(now.gridKw)]] as const).filter(([t]) => plan.systemKw || t !== 'From roof').map(([t, v]) => <View key={t} style={{ flex: 1 }}><T size={15} color="mute">{t}</T><T size={22} w={600}>{v.toFixed(2)} kW</T></View>)}</Row>
       <T size={15} color="mute">Simulated meter, updated every few seconds.</T>
       {now.batterySize > 0 && <View style={{ gap: 6 }}><Row style={{ justifyContent: 'space-between' }}><T w={600}>Battery</T><T w={600}>{Math.round((now.batteryKwh / now.batterySize) * 100)}%</T></Row><View style={{ height: 14, borderRadius: 7, backgroundColor: c.line, overflow: 'hidden' }}><View style={{ height: 14, backgroundColor: c.teal, width: `${(now.batteryKwh / now.batterySize) * 100}%` }} /></View></View>}
       {now.fault && <Box tone="sunt"><T w={600} size={19}>{now.fault === 'inverter_off' ? 'The inverter has stopped' : 'The panels are making less than they should'}</T><T>We spotted this, so you don’t need to report it. Your home still has power from the grid.</T><Button label="See what happens next" onPress={() => router.navigate('/customer/care')} /></Box>}
       {due && <Box tone="brand" style={{ flexDirection: 'row', alignItems: 'center' }}><View style={{ flex: 1 }}><T color="on">{due.periodStart ? monthName(due.periodStart) : 'First'} bill, due {shortDate(due.dueAt)}</T><T color="on" size={30} w={600}>{inr(due.total)}</T></View><Pressable accessibilityRole="button" onPress={() => router.navigate('/customer/bills')} style={{ backgroundColor: c.on, minHeight: 48, borderRadius: 999, paddingHorizontal: 22, justifyContent: 'center' }}><T w={600} color="brand">Pay now</T></Pressable></Box>}
-      <Row style={{ justifyContent: 'space-between' }}><T style={{ flex: 1 }}>{saving > 0 ? 'Less than before you joined' : 'More than before, for backup power'}</T><T size={21} w={600} color={saving > 0 ? 'teal' : 'ink'}>{inr(Math.abs(saving))} a month</T></Row>
-      <Row gap={14} style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 16 }}><Icon name="panel" size={28} color={c.ink} /><View style={{ flex: 1 }}><T w={600}>{plan.systemKw} kW solar{plan.batteryKwh ? ` and ${plan.batteryKwh} kWh battery` : ''}</T><T color="mute">{now.fault ? 'Needs a visit.' : 'Working normally.'}{visit ? ` Visit on ${shortDate(visit.day)}.` : ''}</T></View></Row>
+      <Row style={{ justifyContent: 'space-between' }}><T style={{ flex: 1 }}>{saving > 0 ? 'Less than before you joined' : `More than before${plan.batteryKwh ? ', for backup power' : site.services.some((s) => s === 'Cooling' || s === 'EV charging') ? ', for the add-ons' : ''}`}</T><T size={21} w={600} color={saving > 0 ? 'teal' : 'ink'}>{inr(Math.abs(saving))} a month</T></Row>
+      <Row gap={14} style={{ borderTopWidth: 1, borderColor: c.line, paddingTop: 16 }}><Icon name="panel" size={28} color={c.ink} /><View style={{ flex: 1 }}><T w={600}>{systemName(plan, site.services)}</T><T color="mute">{now.fault ? 'Needs a visit.' : 'Working normally.'}{visit ? ` Visit on ${shortDate(visit.day)}.` : ''}</T></View></Row>
       <Button quiet label="Report a problem" onPress={() => router.navigate('/customer/care')} />
     </Screen>
   );
@@ -69,7 +85,7 @@ function Journey() {
   const at = ORDER.indexOf(site.status);
   const visit = site.visits.findLast((v) => v.status === 'booked');
   const install = site.visits.findLast((v) => v.kind === 'install');
-  const steps: [string, Status, string][] = [['Details and photos sent', 'PHOTOS_SENT', 'We need the roof and the meter'], ['Site visit done', 'VISIT_DONE', visit?.kind === 'survey' ? longDate(visit.day) : `You asked for ${longDate(site.visitDay)}`], ['Plan priced', 'PLAN_SENT', 'After the visit'], ['Plan accepted and paid', 'PAID', 'When you are happy with it'], ['Installation started', 'INSTALLING', install ? longDate(install.day) : 'Booked after the first payment'], ['Tested and switched on', 'LIVE', 'When the safety test passes']];
+  const steps: [string, Status, string][] = [['Details and photos sent', 'PHOTOS_SENT', 'We need the roof and the meter'], ['Site visit done', 'VISIT_DONE', visit?.kind === 'survey' ? longDate(visit.day) : site.visitDay >= nextDays(0, 1)[0] ? `You asked for ${longDate(site.visitDay)}` : 'We will agree a day with you'], ['Plan priced', 'PLAN_SENT', 'After the visit'], ['Plan accepted and paid', 'PAID', 'When you are happy with it'], ['Installation started', 'INSTALLING', install ? longDate(install.day) : 'Booked after the first payment'], ['Tested and switched on', 'LIVE', 'When the safety test passes']];
   const next = steps.findIndex(([, s]) => ORDER.indexOf(s) > at);
   const [title, text] = HEAD[site.status];
   return (
@@ -118,7 +134,7 @@ function Review() {
       <Pick label="Choose your lock-in" hint="Longer costs less each month." options={plan.options.map((q) => q.months)} value={o.months} show={(m) => `${m / 12} years`} onPick={setMonths} />
       <Box>{line(`${site.profile.discom} bill today`, inr(plan.billBefore))}{line(`${site.profile.discom} bill with this plan`, inr(plan.billAfter))}{line('Subscription', inr(o.fee))}{line('New total', inr(plan.billAfter + o.fee), 600)}<T w={600} color={o.saving > 0 ? 'teal' : 'ink'}>{o.saving > 0 ? `You keep about ${inr(o.saving)} more each month` : `You pay about ${inr(-o.saving)} more each month${plan.batteryKwh ? ', for backup power' : ''}`}</T></Box>
       <View style={{ gap: 6 }}><T head size={22} w={600}>If you leave early</T><T>{o.exitAfter24 > 0 ? `After 2 years, the fee would be ${inr(o.exitAfter24)}. It falls every month and is zero once your lock-in ends.` : 'There is no fee after 2 years.'}</T></View>
-      <View style={{ gap: 6 }}><T head size={22} w={600}>Who owns what</T><T>We own the {plan.systemKw} kW solar{plan.batteryKwh ? ` and ${plan.batteryKwh} kWh battery` : ''} and look after it. Solar covers your use first each month. Units left at month end are ours and don’t carry over.</T></View>
+      <View style={{ gap: 6 }}><T head size={22} w={600}>Who owns what</T><T>We own the {systemName(plan, site.services)} and look after it. Solar covers your use first each month. Units left at month end are ours and don’t carry over.</T></View>
       {plan.systemKw > 0 && <View style={{ gap: 6 }}><T head size={22} w={600}>Our output promise</T><T>We promise {plan.promisedUnits.toLocaleString('en-IN')} units a year. If your roof makes less than 99% of that, we take ₹{plan.shortfallRate} off your bill for each missing unit, up to one month’s fee.</T></View>}
       <View style={{ gap: 16, borderTopWidth: 2, borderColor: c.ink, paddingTop: 18 }}><T head size={24} w={600}>Sign your agreement</T><Input label="Your full name, as a signature" value={name} onChangeText={setName} error={act.fields.signedName} /><Input label="PAN" value={pan} onChangeText={setPan} autoCapitalize="characters" autoCorrect={false} maxLength={10} error={act.fields.pan} /><T size={16} color="mute">We keep only the last four characters.</T>
         <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: agreed }} onPress={() => setAgreed(!agreed)} style={{ flexDirection: 'row', gap: 12, minHeight: 48 }}><View style={{ width: 28, height: 28, borderRadius: 8, borderWidth: 2, borderColor: agreed ? c.brand : c.mute, backgroundColor: agreed ? c.brand : 'transparent', alignItems: 'center', justifyContent: 'center' }}>{agreed && <Icon name="check" size={20} color={c.on} />}</View><T style={{ flex: 1 }}>I have read this page, including the early exit fee, and I agree to it</T></Pressable>

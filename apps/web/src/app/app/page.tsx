@@ -1,14 +1,15 @@
 'use client';
 import Link from 'next/link';
+import { useState } from 'react';
 import type { Status } from '@eaas/contract';
-import { api, inr, longDate, monthName, shortDate, shrink, useApi, type Energy, type Invoice, type Live, type Site } from '@/lib/api';
+import { api, inr, longDate, monthName, nextDays, shortDate, shrink, useApi, type Energy, type Invoice, type Live, type Site } from '@/lib/api';
 import { Icon } from '@/ui/icons';
-import { useAction, useNarrow, Wait } from '@/ui/parts';
-import { AskButton, isRunning, useSite, VisitCard } from '@/ui/site';
+import { Area, Dialog, useAction, useNarrow, Wait } from '@/ui/parts';
+import { AskButton, billName, isRunning, systemName, useSite, VisitCard } from '@/ui/site';
 
 export default function Home() {
   const { site } = useSite();
-  return isRunning(site) ? <Running /> : <Journey />;
+  return isRunning(site) ? <Running /> : site.status === 'ENDED' ? <Ended /> : <Journey />;
 }
 
 const HEAD: Record<Status, [string, string]> = {
@@ -25,7 +26,7 @@ function Journey() {
   const visit = site.visits.findLast((v) => v.status === 'booked');
   const install = site.visits.findLast((v) => v.kind === 'install');
   const steps: [string, Status, string][] = [
-    ['Details and photos sent', 'PHOTOS_SENT', 'We need the roof and the meter'], ['Site visit done', 'VISIT_DONE', visit?.kind === 'survey' ? longDate(visit.day) : `You asked for ${longDate(site.visitDay)}`], ['Plan priced', 'PLAN_SENT', 'After the visit'],
+    ['Details and photos sent', 'PHOTOS_SENT', 'We need the roof and the meter'], ['Site visit done', 'VISIT_DONE', visit?.kind === 'survey' ? longDate(visit.day) : site.visitDay >= nextDays(0, 1)[0] ? `You asked for ${longDate(site.visitDay)}` : 'We will agree a day with you'], ['Plan priced', 'PLAN_SENT', 'After the visit'],
     ['Plan accepted and paid', 'PAID', 'When you are happy with it'], ['Installation started', 'INSTALLING', install ? longDate(install.day) : 'Booked after the first payment'], ['Tested and switched on', 'LIVE', 'When the safety test passes'],
   ];
   const current = steps.findIndex(([, s]) => ORDER.indexOf(s) > at);
@@ -49,9 +50,25 @@ function Journey() {
       <aside className="col" style={{ flex: '1 1 min(340px, 100%)', gap: 28 }}>
         {visit && <VisitCard visit={visit} />}
         {site.estimate && at < 4 && <section className="panel soft col" style={{ gap: 6 }}><h2>Your estimate</h2><p style={{ fontSize: 30, fontWeight: 600 }}>{inr(site.estimate.feeLow)} to {inr(site.estimate.feeHigh)}</p><p className="mute">a month for {site.estimate.systemKw} kW solar{site.batteryKwh ? ` and a ${site.batteryKwh} kWh battery` : ''}. The visit confirms the price.</p></section>}
-        <section className="col" style={{ gap: 10 }}><h2>Questions?</h2><AskButton kind="Call back" /></section>
+        <section className="col" style={{ gap: 10 }}><h2>Questions?</h2><AskButton kind="Call back" />{!['INSTALLING', 'CANCELLED'].includes(site.status) && <CancelButton site={site} />}</section>
       </aside>
     </div>
+  );
+}
+
+function CancelButton({ site }: { site: Site }) {
+  const act = useAction();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  return (
+    <>
+      <button type="button" className="link" onClick={() => setOpen(true)}>Cancel my request</button>
+      <Dialog title="Cancel your request?" open={open} onClose={() => setOpen(false)}>
+        <p>{site.status === 'PAID' ? 'We stop the installation and refund your first month.' : 'We stop here and any booked visit is called off. It costs you nothing.'}</p>
+        <Area label="What made you change your mind?" value={note} onChange={setNote} rows={3} error={act.fields.note} />{act.message}
+        <div className="row" style={{ gap: 10 }}><button type="button" className="b1" disabled={act.busy || !note.trim()} onClick={() => act.run(() => api(`/sites/${site.id}/cancel`, 'POST', { note })).then((ok) => ok && setOpen(false))}>Cancel my request</button><button type="button" className="b2" onClick={() => setOpen(false)}>Keep going</button></div>
+      </Dialog>
+    </>
   );
 }
 
@@ -70,6 +87,23 @@ function PhotoAsk({ site }: { site: Site }) {
 
 const kw = (n: number) => `${n.toFixed(2)} kW`;
 
+function Ended() {
+  const { site } = useSite();
+  const { data: money } = useApi<{ invoices: Invoice[] }>(`/sites/${site.id}/invoices`);
+  const owed = money?.invoices.filter((i) => !i.paidAt) ?? [];
+  const contract = site.contract!;
+  return (
+    <div className="wrap col" style={{ gap: 32 }}>
+      <div><h1>Your plan has ended</h1><p className="mute" style={{ marginTop: 8, fontSize: 19 }}>It ended on {longDate(contract.endedAt!)}. Thank you for being with us.</p></div>
+      <div className="cols">
+        <section className="col" style={{ gap: 12 }}><h2>{owed.length ? 'Left to pay' : 'Nothing to pay'}</h2>{owed.length ? <><div>{owed.map((i) => <Link key={i.id} href={`/app/bills?bill=${i.id}`} className="item"><Icon name="bill" /><span style={{ flex: 1 }}><strong>{billName(i)}</strong><br /><span className="mute small">Due {shortDate(i.dueAt)}</span></span><strong>{inr(i.total)}</strong></Link>)}</div><Link className="b1" href={`/app/bills?bill=${owed.at(-1)!.id}`}>Pay now</Link></> : money && <p>All your bills are settled.</p>}</section>
+        <section className="col" style={{ gap: 12 }}><h2>What happens now</h2><ol style={{ paddingLeft: 22, display: 'grid', gap: 10 }}><li>We call you to agree a day to take the equipment away.</li><li>Your home runs on the grid as it did before. Your electricity company bills you for all of it.</li><li>Your agreement, bills and readings stay in this account.</li></ol><Link href="/app/documents" className="tapline" style={{ fontWeight: 600 }}>See my documents</Link></section>
+        <section className="col" style={{ gap: 12 }}><h2>Want us back?</h2><p>We can price a new plan for this home or a new one.</p><AskButton kind="Call back" text="I would like to talk about a new plan." /></section>
+      </div>
+    </div>
+  );
+}
+
 function Running() {
   const { site, me } = useSite();
   const { data: now, error } = useApi<Live>(`/sites/${site.id}/live`, { refreshInterval: 5000 });
@@ -82,9 +116,9 @@ function Running() {
   const visit = site.visits.findLast((v) => v.status === 'booked');
   const after = contract.fee + plan.billAfter;
   const saving = plan.billBefore - after;
-  const title = site.status === 'ENDED' ? 'Your plan has ended' : now.fault ? 'We found a problem' : now.solarKw > now.useKw ? 'Your roof is running the house' : now.solarKw > 0.05 ? 'Your roof is helping out' : now.batteryKwh > 0 && now.gridKw < now.useKw - 0.05 ? 'Your battery is running the house' : 'The grid is running the house';
+  const title = now.fault ? 'We found a problem' : !plan.systemKw ? 'Everything is running' : now.solarKw > now.useKw ? 'Your roof is running the house' : now.solarKw > 0.05 ? 'Your roof is helping out' : now.batteryKwh > 0 && now.gridKw < now.useKw / 2 ? 'Your battery is running the house' : 'The grid is running the house';
   const out = now.gridKw < 0;
-  const tiles = [['Your roof', now.solarKw, 'sunt'], ['Your home', now.useKw, 'tint'], [out ? 'To grid' : 'From grid', Math.abs(now.gridKw), 'tealt']] as const;
+  const tiles = ([['Your roof', now.solarKw, 'sunt'], ['Your home', now.useKw, 'tint'], [out ? 'To grid' : 'From grid', Math.abs(now.gridKw), 'tealt']] as const).filter(([, , k]) => plan.systemKw || k !== 'sunt');
   return (
     <div className="wrap col" style={{ gap: 36 }}>
       <div className="row between" style={{ alignItems: 'end' }}><div><h1>{title}</h1><p className="mute" style={{ marginTop: 6 }}>{site.address}. Simulated meter, updated every few seconds.</p></div><Link className="b2" href="/app/help">Ask the energy advisor</Link></div>
@@ -97,16 +131,16 @@ function Running() {
         </div>
         <aside className="col" style={{ flex: '1 1 min(320px, 100%)', gap: 22 }}>
           {due ? <section className="panel blue col" style={{ gap: 6, borderRadius: 28 }}><p>{due.periodStart ? monthName(due.periodStart) : 'First'} bill, due {shortDate(due.dueAt)}</p><p style={{ fontSize: 46, fontWeight: 600, lineHeight: 1.05 }}>{inr(due.total)}</p><p>Autopay is {me.user.prefs.autopay ? 'on' : 'off'}</p><Link className="b1" style={{ marginTop: 10 }} href="/app/bills">Pay now</Link></section>
-            : <section className="panel tealt"><h2>Nothing to pay</h2><p>All your bills are settled.</p></section>}
+            : money && <section className="panel tealt"><h2>Nothing to pay</h2><p>All your bills are settled.</p></section>}
           {((visit && !visit.confirmed) || !me.user.prefs.autopay) && <section><h2 style={{ marginBottom: 6 }}>Needs your attention</h2>
             {visit && !visit.confirmed && <Link href="/app/care" className="item"><Icon name="cal" size={26} /><span><strong>Confirm your visit</strong><br />{longDate(visit.day)}</span></Link>}
-            {!me.user.prefs.autopay && <Link href="/app/bills" className="item"><Icon name="bill" size={26} /><span><strong>Turn on autopay</strong><br />So a bill is never missed</span></Link>}</section>}
+            {!me.user.prefs.autopay && <Link href="/app/bills#autopay" className="item"><Icon name="bill" size={26} /><span><strong>Turn on autopay</strong><br />So a bill is never missed</span></Link>}</section>}
         </aside>
       </div>
       <div className="cols" style={{ borderTop: '1px solid var(--line)', paddingTop: 32 }}>
         <section className="col" style={{ gap: 12 }}><h2>Your energy cost</h2>{([['Before, per month', plan.billBefore, 'var(--mute)'], ['Now, subscription and grid', after, 'var(--brand)']] as const).map(([t, v, c]) => <div key={t}><div className="between"><span>{t}</span><strong>{inr(v)}</strong></div><div style={{ height: 24, borderRadius: 7, background: c, marginTop: 4, width: `${(v / Math.max(after, plan.billBefore)) * 100}%` }} /></div>)}
-          <p className={saving > 0 ? 'good' : ''} style={{ fontWeight: 600 }}>{saving > 0 ? `About ${inr(saving)} less each month` : `About ${inr(-saving)} more each month, for backup power`}</p><p className="mute small">Expected figures for a typical month.</p></section>
-        <section className="col" style={{ gap: 12 }}><h2>Your equipment</h2><p style={{ display: 'flex', gap: 12, alignItems: 'center' }}><Icon name="panel" size={28} /><span><strong>{plan.systemKw} kW solar{plan.batteryKwh ? ` and ${plan.batteryKwh} kWh battery` : ''}</strong><br />{now.fault ? 'Needs a visit' : 'Working normally'}</span></p>{energy && <p className="mute">Made {energy.month.made} units so far this month.</p>}<AskButton kind="Problem" /></section>
+          <p className={saving > 0 ? 'good' : ''} style={{ fontWeight: 600 }}>{saving > 0 ? `About ${inr(saving)} less each month` : `About ${inr(-saving)} more each month${plan.batteryKwh ? ', for backup power' : site.services.some((s) => s === 'Cooling' || s === 'EV charging') ? ', for the add-ons' : ''}`}</p><p className="mute small">Expected figures for a typical month.</p></section>
+        <section className="col" style={{ gap: 12 }}><h2>Your equipment</h2><p style={{ display: 'flex', gap: 12, alignItems: 'center' }}><Icon name="panel" size={28} /><span><strong>{systemName(plan, site.services)}</strong><br />{now.fault ? 'Needs a visit' : 'Working normally'}</span></p>{energy && <p className="mute">Made {energy.month.made} units so far this month.</p>}<AskButton kind="Problem" /></section>
         {plan.batteryKwh ? <section className="col" style={{ gap: 12 }}><h2>Ready for a power cut</h2><p>Your battery keeps a share of its charge back, so your chosen circuits stay on.</p></section>
           : <section className="col" style={{ gap: 12 }}><h2>Worth considering</h2><p style={{ display: 'flex', gap: 12, alignItems: 'center' }}><Icon name="battery" size={28} /><span><strong>Add a battery</strong><br />You told us about power cuts: {site.profile.powerCuts.toLowerCase()}</span></p><p className="mute">It keeps your lights, fans and fridge on. It adds to your monthly price.</p><Link className="b2" href="/app/plan#add">See your options</Link></section>}
       </div>

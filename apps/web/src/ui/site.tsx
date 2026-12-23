@@ -2,23 +2,31 @@
 import Link from 'next/link';
 import { createContext, useContext, useState } from 'react';
 import { SLOTS } from '@eaas/contract';
-import { api, longDate, nextDays, useApi, type Me, type Site, type SiteRow, type Visit } from '@/lib/api';
+import { api, longDate, monthName, nextDays, useApi, type Invoice, type Me, type Site, type SiteRow, type Visit } from '@/lib/api';
 import { Area, Chips, Dialog, useAction } from './parts';
 
 export const SiteContext = createContext<{ site: Site; me: Me } | null>(null);
 export const useSite = () => useContext(SiteContext)!;
 
 export function useMySite(on: boolean) {
-  const list = useApi<{ sites: SiteRow[] }>(on ? '/sites' : null);
-  const id = list.data?.sites[0]?.id;
+  const list = useApi<{ sites: SiteRow[] }>(on ? '/sites' : null, { refreshInterval: 60_000 });
+  const [chosen, setChosen] = useState<string | null>(null);
+  const homes = list.data?.sites ?? [];
+  // The newest home, unless an earlier one was picked from the account menu.
+  const id = homes.find((h) => h.id === chosen)?.id ?? homes[0]?.id;
   const one = useApi<Site>(id ? `/sites/${id}` : null, { refreshInterval: 15_000 });
   const none = list.data && !id ? new Error('There is no home on this account yet.') : undefined;
-  return { site: one.data, error: list.error ?? one.error ?? none };
+  return { site: one.data, homes, pick: setChosen, error: one.data ? undefined : (list.error ?? one.error ?? none) };
 }
 
-export const isRunning = (s: Site) => s.status === 'LIVE' || s.status === 'ENDED';
+export const billName = (i: Invoice) => (i.lines[0]?.label === 'Early exit fee' ? 'Exit fee' : i.periodStart ? `${monthName(i.periodStart)} bill` : 'First month');
+/** For example "3 kW solar and 5 kWh battery", or the add-ons when there is neither. */
+export const systemName = (p: { systemKw: number; batteryKwh: number }, services: string[]) => [p.systemKw ? `${p.systemKw} kW solar` : '', p.batteryKwh ? `${p.batteryKwh} kWh battery` : ''].filter(Boolean).join(' and ') || services.join(' and ');
+export const isRunning = (s: Site) => s.status === 'LIVE';
 
 export function NotYet({ title }: { title: string }) {
+  const { site } = useSite();
+  if (site.status === 'ENDED' || site.status === 'CANCELLED') return <div className="wrap col" style={{ gap: 14 }}><h1>{title}</h1><p>{site.status === 'ENDED' ? 'Your plan has ended, so there are no new readings. You can still download the ones we have.' : 'This plan was cancelled, so there are no readings.'}</p>{site.status === 'ENDED' && <a className="b1" href={`/v1/sites/${site.id}/energy.csv`} download>Download my data</a>}</div>;
   return <div className="wrap col" style={{ gap: 14 }}><h1>{title}</h1><p>This fills in once your system is switched on.</p><Link className="b1" href="/app">See where things are</Link></div>;
 }
 

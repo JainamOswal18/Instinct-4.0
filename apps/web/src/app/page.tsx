@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { estimate } from '@eaas/pricing';
+import { useEstimate } from '@/lib/estimate';
 import { inr } from '@/lib/api';
 import { Footer } from '@/ui/Footer';
 import { House } from '@/ui/House';
@@ -39,7 +39,7 @@ export default function Website() {
   const day = hour >= 6 && hour <= 17;
   const dusk = [5, 6, 17, 18].includes(hour);
   const sky = dark ? (day ? '#17305F' : '#0A1120') : dusk ? '#FFD9A0' : day ? '#BFE0FF' : '#1B2A4F';
-  const e = estimate({ monthlyBill: bill, lockInMonths: 60 });
+  const e = useEstimate({ monthlyBill: bill, lockInMonths: 60 });
   const good = e && e.saving > 0 ? e : null;
   const after = good ? good.fee + good.billAfter : 0;
   return (

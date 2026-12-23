@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { Linking, View } from 'react-native';
 import { SLOTS } from '@eaas/contract';
 import { api, longDate, nextDays, useApi, type Ticket, type Visit } from '@/lib/api';
 import { useSite } from '@/lib/site';
 import { Box, Button, Input, Pick, Row, Screen, T, useAction, useTheme } from '@/lib/ui';
 
-const KINDS = { Problem: 'Something is wrong', Change: 'Change my plan', 'Call back': 'Call me back' } as const;
+const KINDS = { Problem: 'Something is wrong', Change: 'Change my plan', Moving: 'I am moving home', 'Call back': 'Call me back' } as const;
+const WAYS = ['Pass the plan to the new owner', 'Take the system with me', 'End the plan'] as const;
+const ASK: Partial<Record<Kind, string>> = { Moving: 'Moving day, and the new address or new owner' };
 type Kind = keyof typeof KINDS;
 
 export default function Care() {
@@ -15,12 +18,17 @@ export default function Care() {
   const [kind, setKind] = useState<Kind>('Problem');
   const [body, setBody] = useState('');
   const [sent, setSent] = useState(false);
+  const [way, setWay] = useState<(typeof WAYS)[number]>(WAYS[0]);
+  const { about, at } = useLocalSearchParams<{ about?: string; at?: string }>();
+  useEffect(() => { if (about === 'Moving') setKind('Moving'); }, [about, at]);
   const visit = site.visits.findLast((v) => v.status === 'booked');
+  const signed = Boolean(site.contract) && site.status !== 'ENDED' && site.status !== 'CANCELLED';
+  const asked = kind === 'Moving' && data?.tickets.some((t) => t.title.startsWith('Moving home') && t.status !== 'Fixed');
   return (
     <Screen refresh={async () => { await Promise.all([load(), reload()]); }}>
       <T head size={32} w={600}>Care and help</T>
       {visit && <VisitCard key={visit.id} visit={visit} />}
-      <View style={{ gap: 14 }}><T head size={22} w={600}>Send us a message</T><Pick label="What is it about?" options={Object.keys(KINDS) as Kind[]} value={kind} show={(k) => KINDS[k]} onPick={setKind} /><Input label="Tell us more" multiline value={body} onChangeText={(t) => { setBody(t); setSent(false); }} error={act.fields.body} />{act.message}{sent && <T w={600} color="teal">Sent. Our reply will show below.</T>}<Button label="Send" busy={act.busy} off={!body.trim()} onPress={() => act.run(() => api('/tickets', 'POST', { siteId: site.id, kind, title: KINDS[kind], body })).then((ok) => { if (ok) { setBody(''); setSent(true); load(); } })} /></View>
+      <View style={{ gap: 14 }}><T head size={22} w={600}>Send us a message</T><Pick label="What is it about?" options={Object.keys(KINDS) as Kind[]} value={kind} show={(k) => KINDS[k]} onPick={setKind} />{asked ? <T>{sent ? 'Sent. ' : ''}We have your moving request. Reply to it below if anything changes.</T> : <>{kind === 'Moving' && signed && <Pick label="What should happen to the system?" options={WAYS} value={way} onPick={setWay} />}<Input label={ASK[kind] ?? 'Tell us more'} multiline value={body} onChangeText={(t) => { setBody(t); setSent(false); }} error={act.fields.body} />{act.message}{sent && <T w={600} color="teal">Sent. Our reply will show below.</T>}<Button label="Send" busy={act.busy} off={!body.trim()} onPress={() => act.run(() => api('/tickets', 'POST', kind === 'Moving' ? { siteId: site.id, kind: 'Change', title: `Moving home: ${signed ? way.toLowerCase() : 'new address'}`, body } : { siteId: site.id, kind, title: KINDS[kind], body })).then((ok) => { if (ok) { setBody(''); setSent(true); load(); } })} /></>}</View>
       {data?.tickets.map((t) => <Request key={t.id} ticket={t} reload={load} />)}
       <Box tone="badt"><T w={600} color="bad">Smoke, sparks or a shock?</T><T>Move away and switch off your main supply if it is safe. Then call 112.</T><Button quiet label="Call 112" onPress={() => Linking.openURL('tel:112')} /></Box>
     </Screen>

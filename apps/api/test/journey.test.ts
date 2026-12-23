@@ -125,15 +125,93 @@ test('nobody reaches a home that is not theirs', async () => {
   assert.equal((await call(sana, 'GET', `/sites/${meeras}`)).status, 404);
 });
 
+test('a customer can cancel, is told in their own words, and operations can start again', async () => {
+  const [lakshmi, joseph, ops] = [await login('lakshmi'), await login('joseph'), await login('ops')];
+  const site = await siteOf(lakshmi);
+  await ok(lakshmi, 'POST', `/sites/${site}/cancel`, { note: 'We are moving' });
+  const [news] = (await ok(lakshmi, 'GET', '/me')).notifications;
+  assert.deepEqual([news.title, news.body, news.link], ['Your plan was cancelled', 'You owe nothing.', '/app']);
+  assert.equal((await call(lakshmi, 'POST', `/sites/${site}/restart`)).status, 403);
+  await ok(ops, 'POST', `/sites/${site}/restart`);
+  const again = await ok(lakshmi, 'GET', `/sites/${site}`);
+  assert.deepEqual([again.status, again.plan ?? null, again.contract ?? null, again.photos.length], ['PHOTOS_SENT', null, null, 3]);
+  // A home that has paid keeps its records.
+  const paid = await siteOf(joseph);
+  await ok(ops, 'POST', `/sites/${paid}/cancel`, { note: 'The roof is not safe.' });
+  assert.match((await ok(joseph, 'GET', '/me')).notifications[0].body, /^The roof is not safe\. We will refund/);
+  const { siteId: next } = await ok(ops, 'POST', `/sites/${paid}/restart`);
+  assert.notEqual(next, paid);
+  const mine = (await ok(joseph, 'GET', '/sites')).sites;
+  assert.deepEqual(mine.map((x: any) => [x.id, x.status]), [[next, 'PHOTOS_SENT'], [paid, 'CANCELLED']]);
+  assert.equal((await ok(joseph, 'GET', `/sites/${paid}/invoices`)).invoices.length, 1);
+  assert.equal((await call(ops, 'POST', `/sites/${paid}/restart`)).status, 409);
+});
+
+test('a payment left open cannot land on a cancelled home', async () => {
+  const [ops, late] = [await login('ops'), await ok(null, 'POST', '/signup', { ...signup, email: 'late@example.com' })];
+  const rohan = await login('rohan');
+  await ok(late.token, 'POST', `/sites/${late.siteId}/photos`, { kind: 'roof', mime: 'image/png', data: PHOTO });
+  const engineerId = (await ok(ops, 'GET', '/ops/engineers')).engineers.find((e: any) => e.name === 'Rohan Patil').id;
+  for (const day of ['2027-99-99', '2027-02-30', '2026-01-01']) {
+    assert.equal((await call(ops, 'POST', `/sites/${late.siteId}/visit`, { engineerId, day, slot: 'Morning, 9 am to noon' })).status, 400, day);
+    assert.ok((await call(null, 'POST', '/signup', { ...signup, email: 'x@example.com', visitDay: day })).body.fields.visitDay, day);
+  }
+  await ok(ops, 'POST', `/sites/${late.siteId}/visit`, { engineerId, day: '2027-01-22', slot: 'Morning, 9 am to noon' });
+  const visit = (await ok(rohan, 'GET', '/jobs')).jobs.find((j: any) => j.siteId === late.siteId);
+  await ok(rohan, 'PUT', `/visits/${visit.id}/survey`, { roofLengthM: 9, roofWidthM: 5, roofType: 'Concrete', shade: 'None', wiring: 'Good', earthing: true, meterReading: 100, agreedServices: ['Solar', 'Battery'], batteryKwh: 5, notes: 'Fine' });
+  const { request } = await ok(ops, 'GET', `/sites/${late.siteId}/plan`);
+  assert.equal((await call(ops, 'POST', `/sites/${late.siteId}/quote`, { ...request, systemKw: 0, items: [{ sku: 'EV-7', quantity: 1 }], subsidy: 78_000 })).status, 400);
+  // An odd lock-in that was only suggested once does not stay on offer.
+  await ok(ops, 'PUT', `/sites/${late.siteId}/plan`, { ...request, lockInMonths: 54 });
+  assert.ok(!(await ok(ops, 'GET', `/sites/${late.siteId}/plan`)).request.offeredMonths.includes(54));
+  await ok(ops, 'POST', `/sites/${late.siteId}/plan/send`, request);
+  const { plan } = await ok(late.token, 'GET', `/sites/${late.siteId}`);
+  const { invoiceId } = await ok(late.token, 'POST', `/sites/${late.siteId}/accept`, { planId: plan.id, lockInMonths: 60, signedName: 'Test Person', pan: 'ABCDE1234F', agreed: true });
+  const { paymentId } = await ok(late.token, 'POST', `/invoices/${invoiceId}/pay`, { method: 'UPI' });
+  await ok(ops, 'POST', `/sites/${late.siteId}/cancel`, { note: 'x' });
+  assert.equal((await ok(late.token, 'POST', `/payments/${paymentId}/finish`, { ok: true })).paid, false);
+});
+
+test('ending a plan bills what is due, calls off visits and closes faults', async () => {
+  const [ops, farhan, sana] = [await login('ops'), await login('farhan'), await login('sana')];
+  const site = await siteOf(farhan);
+  const engineerId = (await ok(ops, 'GET', '/ops/engineers')).engineers.find((e: any) => e.name === 'Sana Khan').id;
+  await ok(ops, 'POST', `/sites/${site}/visit`, { engineerId, day: '2027-01-29', slot: 'Morning, 9 am to noon' });
+  await ok(ops, 'POST', `/sites/${site}/fault`, { kind: 'inverter_off' });
+  await ok(ops, 'DELETE', `/sites/${site}/fault`);
+  await ok(ops, 'POST', `/sites/${site}/fault`, { kind: 'panels_dirty' });
+  const open = (await ok(farhan, 'GET', '/tickets')).tickets.filter((t: any) => t.automatic && t.status !== 'Fixed');
+  assert.deepEqual(open.map((t: any) => t.title), ['The panels are making less than they should']);
+  const visit = (await ok(sana, 'GET', '/jobs')).jobs.find((j: any) => j.siteId === site && j.status === 'booked');
+
+  const before = clock;
+  clock = addMonths(clock, 1);
+  const boss = await login('ops');
+  const { fee } = await ok(boss, 'POST', `/sites/${site}/end`, { note: 'Sold' });
+  assert.ok(fee > 0);
+  const him = await login('farhan');
+  const { invoices } = await ok(him, 'GET', `/sites/${site}/invoices`);
+  assert.equal(invoices[0].lines[0].label, 'Early exit fee');
+  assert.ok(invoices[1].periodStart > before.toISOString().slice(0, 10)); // the month that fell due is still billed
+  assert.ok((await ok(him, 'GET', '/tickets')).tickets.every((t: any) => !t.automatic || t.status === 'Fixed'));
+  assert.equal((await call(await login('sana'), 'POST', `/visits/${visit.id}/finish`, { note: 'x' })).status, 409);
+  assert.equal((await call(boss, 'POST', `/sites/${site}/restart`)).status, 409); // unpaid bills first
+  const rows = (await ok(him, 'GET', `/sites/${site}/energy.csv`)).split('\n').length;
+  clock = addMonths(clock, 1);
+  assert.equal((await ok(await login('farhan'), 'GET', `/sites/${site}/energy.csv`)).split('\n').length, rows);
+  clock = before;
+});
+
 test('each role is kept to its own work', async () => {
   const [meera, rohan, ops] = [await login('meera'), await login('rohan'), await login('ops')];
   const site = await siteOf(meera);
   for (const token of [meera, rohan]) {
-    for (const [method, path] of [['GET', '/ops/materials'], ['GET', `/sites/${site}/plan`], ['POST', `/sites/${site}/fault`], ['PUT', '/ops/policy'], ['POST', '/ops/staff'], ['GET', '/ops/money']]) {
+    for (const [method, path] of [['GET', '/ops/materials'], ['GET', `/sites/${site}/plan`], ['POST', `/sites/${site}/fault`], ['PUT', '/ops/policy'], ['POST', '/ops/staff'], ['GET', '/ops/money'], ['GET', '/ops/staff']]) {
       assert.equal((await call(token, method, path)).status, 403, `${method} ${path}`);
     }
   }
   for (const [method, path] of [['PUT', '/ops/materials/PANEL-500'], ['PUT', '/ops/policy'], ['POST', '/ops/staff']]) assert.equal((await call(ops, method, path, {})).status, 403);
+  assert.equal((await call(ops, 'GET', '/ops/staff')).status, 403);
   assert.equal((await call(null, 'GET', `/sites/${site}`)).status, 401);
   assert.equal((await call('made-up', 'GET', '/me')).status, 401);
   const engineerSees = await ok(rohan, 'GET', `/sites/${site}`);
@@ -189,4 +267,17 @@ test('password guessing is slowed down', async () => {
   let last = 0;
   for (let i = 0; i < 11; i++) last = (await call(null, 'POST', '/login', { email: 'guess@example.com', password: 'wrong' })).status;
   assert.equal(last, 429);
+});
+
+test('after the lock-in a plan carries on month by month with no exit fee', async () => {
+  const site = await siteOf(await login('meera'));
+  const before = clock;
+  const [c] = await db.q('select * from nexus.contracts where site_id = $1', [site]);
+  clock = new Date(addMonths(c.starts_at, c.lock_in_months - 1).getTime() + 86_400_000);
+  assert.equal((await ok(await login('meera'), 'GET', `/sites/${site}`)).contract.exitFee, 0); // the last month is already paid for
+  clock = new Date(addMonths(c.starts_at, c.lock_in_months).getTime() + 86_400_000);
+  const me = await login('meera');
+  assert.equal((await ok(me, 'GET', `/sites/${site}/invoices`)).invoices[0].number, c.lock_in_months + 1);
+  assert.ok((await ok(me, 'GET', '/me')).notifications.some((n: any) => n.title === 'Your lock-in is over'));
+  clock = before;
 });

@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import type { Role } from '@eaas/contract';
-import { api } from '@/lib/api';
+import { api, forget } from '@/lib/api';
 import { Brand, Field, homeOf, ThemeButton, useAction } from '@/ui/parts';
 
 export default function Login() {
@@ -18,6 +18,7 @@ export default function Login() {
         e.preventDefault();
         act.run(async () => {
           const { role } = await api<{ role: Role }>('/login', 'POST', { email, password });
+          await forget();
           router.replace(homeOf(role));
         });
       }}>

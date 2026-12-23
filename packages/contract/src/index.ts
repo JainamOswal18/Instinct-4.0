@@ -36,10 +36,10 @@ const MOVES: Record<Status, Partial<Record<Status, Mover[]>>> = {
   PLAN_SENT: { ACCEPTED: ['CUSTOMER'], VISIT_DONE: ['CUSTOMER', ...OPS], CANCELLED: CANCEL },
   ACCEPTED: { PAID: ['SYSTEM'], CANCELLED: CANCEL },
   PAID: { INSTALLING: ['ENGINEER'], CANCELLED: CANCEL },
-  INSTALLING: { LIVE: ['ENGINEER'] },
+  INSTALLING: { LIVE: ['ENGINEER'], CANCELLED: OPS },
   LIVE: { ENDED: OPS },
   ENDED: {},
-  CANCELLED: {},
+  CANCELLED: { ESTIMATED: OPS, PHOTOS_SENT: OPS },
 };
 
 export function canMove(from: Status, to: Status, by: Mover): boolean {
@@ -76,7 +76,8 @@ const text = (max = 120) => z.string().trim().min(1, 'Fill this in').max(max);
 const email = z.string().trim().toLowerCase().pipe(z.email('Enter a valid email address'));
 const phone = z.string().transform((v) => v.replace(/[\s-]/g, '').replace(/^(\+91|0)(?=\d{10}$)/, '')).pipe(z.string().regex(/^[6-9]\d{9}$/, 'Enter a 10-digit mobile number'));
 const password = z.string().min(8, 'Use at least 8 characters').max(200);
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a day');
+/** A date that exists. The server also checks that it has not passed. */
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a day').refine((d) => { const t = new Date(`${d}T00:00:00Z`); return !Number.isNaN(t.getTime()) && t.toISOString().startsWith(d); }, 'Pick a day');
 
 export const EstimateRequest = z
   .object({
@@ -193,6 +194,8 @@ export const AcceptRequest = z.object({
   pan: z.string().trim().toUpperCase().regex(/^[A-Z]{5}\d{4}[A-Z]$/, 'PAN looks like ABCDE1234F'),
   agreed: z.literal(true, { error: 'Tick the box to agree' }),
 });
+/** Ending a live plan. The fee is waived when a new owner has signed for this home. */
+export const EndRequest = z.object({ note: text(1000), waiveFee: z.boolean().default(false) });
 export const ChangeRequest = z.object({ note: text(1000) });
 export const PayRequest = z.object({ method: z.enum(['UPI', 'Card', 'Net banking']) });
 export const TicketRequest = z.object({

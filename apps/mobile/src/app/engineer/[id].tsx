@@ -40,7 +40,7 @@ function Photos({ job, kind, label }: { job: Job; kind: string; label: string })
   const { c } = useTheme();
   const act = useAction();
   const [n, setN] = useState(0);
-  return <View style={{ gap: 6 }}><Pressable accessibilityRole="button" disabled={act.busy} onPress={() => act.run(async () => { const shot = await takePhoto(); if (!shot) return; const { file, data } = keepFile(shot.data); await add({ visitId: job.id, label: `Photo for ${job.customer}`, method: 'POST', path: `/sites/${job.siteId}/photos`, file, body: { kind, mime: 'image/jpeg', ...(data ? { data } : {}) } }); setN((x) => x + 1); })} style={{ minHeight: 84, borderRadius: 18, borderWidth: 2, borderStyle: 'dashed', borderColor: c.mute, flexDirection: 'row', gap: 12, alignItems: 'center', justifyContent: 'center' }}><Icon name="cam" size={28} color={c.ink} /><T w={600}>{act.busy ? 'Saving…' : n ? `${n} added. Add another` : label}</T></Pressable>{act.message}</View>;
+  return <View style={{ gap: 6 }}><Pressable accessibilityRole="button" disabled={act.busy} onPress={() => act.run(async () => { const shot = await takePhoto(); if (!shot) return; const { file, data } = await keepFile(shot.data); await add({ visitId: job.id, label: `Photo for ${job.customer}`, method: 'POST', path: `/sites/${job.siteId}/photos`, file, body: { kind, mime: 'image/jpeg', ...(data ? { data } : {}) } }); setN((x) => x + 1); })} style={{ minHeight: 84, borderRadius: 18, borderWidth: 2, borderStyle: 'dashed', borderColor: c.mute, flexDirection: 'row', gap: 12, alignItems: 'center', justifyContent: 'center' }}><Icon name="cam" size={28} color={c.ink} /><T w={600}>{act.busy ? 'Saving…' : n ? `${n} added. Add another` : label}</T></Pressable>{act.message}</View>;
 }
 
 interface Answers { roofLengthM: string; roofWidthM: string; roofType: string | null; shade: string | null; wiring: string | null; earthing: boolean | null; meterReading: string; agreedServices: Service[]; batteryKwh: 0 | 5 | 10; notes: string }
@@ -58,7 +58,8 @@ function Survey({ job, saved }: { job: Job; saved: boolean }) {
   useEffect(() => { if (a) AsyncStorage.setItem(key, JSON.stringify({ a, step })); }, [a, step, key]);
   if (!a) return <Wait />;
   const set = (change: Partial<Answers>) => { setA({ ...a, ...change }); setErrors({}); };
-  const num = (s: string) => (s.trim() === '' ? undefined : Number(s.replace(',', '.')));
+  // "18,420" and "1,18,420" group thousands. A single comma before one or two digits is a decimal point.
+  const num = (s: string) => { const t = s.trim(); return t === '' ? undefined : Number(/^\d{1,3}(,\d{2,3})*,\d{3}(\.\d+)?$/.test(t) ? t.replace(/,/g, '') : t.replace(',', '.')); };
   const body = { ...a, roofLengthM: num(a.roofLengthM), roofWidthM: num(a.roofWidthM), meterReading: num(a.meterReading), batteryKwh: a.agreedServices.includes('Battery') ? a.batteryKwh || 5 : 0 };
   const check = (upTo: number) => {
     const res = SurveyRequest.safeParse(body);

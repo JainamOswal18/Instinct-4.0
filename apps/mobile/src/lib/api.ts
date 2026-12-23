@@ -32,6 +32,12 @@ export class ApiFail extends Error {
   }
 }
 
+/** Removes saved copies of private data when a session ends. Unsent engineer work stays. */
+async function forget() {
+  const keys = (await AsyncStorage.getAllKeys()).filter((k) => k.startsWith('cache:'));
+  await AsyncStorage.multiRemove(keys);
+}
+
 let onSignedOut = () => {};
 export const whenSignedOut = (f: () => void) => { onSignedOut = f; };
 
@@ -48,7 +54,7 @@ export async function api<T = { ok: true }>(path: string, method = 'GET', body?:
   }
   const json = await res.json().catch(() => null);
   if (res.ok) return json as T;
-  if (res.status === 401 && token) { await session.clear(); onSignedOut(); }
+  if (res.status === 401 && token) { await session.clear(); await forget(); onSignedOut(); }
   throw new ApiFail(json?.code ? json : { code: 'SERVER', message: 'Something went wrong on our side. Try again in a minute.' });
 }
 
@@ -58,22 +64,25 @@ export function useApi<T>(path: string | null, every?: number) {
   const [error, setError] = useState<ApiFail | null>(null);
   const [old, setOld] = useState(false);
   const alive = useRef(true);
+  const wanted = useRef(path);
   const load = useCallback(async () => {
     if (!path) return;
     try {
       const fresh = await api<T>(path);
-      if (!alive.current) return;
+      if (!alive.current || wanted.current !== path) return;
       setData(fresh); setError(null); setOld(false);
       AsyncStorage.setItem(`cache:${path}`, JSON.stringify(fresh)).catch(() => {});
     } catch (e) {
-      if (!alive.current) return;
+      if (!alive.current || wanted.current !== path) return;
       setError(e as ApiFail);
       const saved = await AsyncStorage.getItem(`cache:${path}`).catch(() => null);
-      if (saved && alive.current && (e as ApiFail).code === 'OFFLINE') { setData((now) => now ?? JSON.parse(saved)); setOld(true); }
+      if (saved && alive.current && wanted.current === path && (e as ApiFail).code === 'OFFLINE') { setData((now) => now ?? JSON.parse(saved)); setOld(true); }
     }
   }, [path]);
   useEffect(() => {
     alive.current = true;
+    // Another address means other figures, so the old ones must not stay under the new heading.
+    if (wanted.current !== path) { wanted.current = path; setData(null); setError(null); setOld(false); }
     load();
     const timer = every ? setInterval(() => AppState.currentState !== 'background' && load(), every) : undefined;
     return () => { alive.current = false; clearInterval(timer); };
@@ -84,17 +93,15 @@ export function useApi<T>(path: string | null, every?: number) {
 export async function signOut() {
   await api('/logout', 'POST').catch(() => {});
   await session.clear();
-  // Leaves unsent engineer work alone, but removes saved copies of private data.
-  const keys = (await AsyncStorage.getAllKeys()).filter((k) => k.startsWith('cache:'));
-  await AsyncStorage.multiRemove(keys);
+  await forget();
 }
 
-export interface Me { user: { id: string; name: string; email: string; phone: string | null; role: Role; language: string; prefs: { autopay?: boolean } }; unread: number; notifications: { id: number; title: string; body: string; at: string; read: boolean }[] }
+export interface Me { user: { id: string; name: string; email: string; phone: string | null; role: Role; language: string; prefs: { autopay?: boolean } }; unread: number; notifications: { id: number; title: string; body: string; link: string | null; at: string; read: boolean }[] }
 export interface Visit { id: string; kind: 'survey' | 'install' | 'service'; engineer: string; engineerPhone: string; day: string; slot: string; confirmed: boolean; status: string; completedAt: string | null; steps: { name: string; at: string }[] }
 export interface Site {
   id: string; status: Status; address: string; monthlyUnits: number; services: Service[]; liveAt: string | null; visitDay: string; profile: HomeProfile; history: { status: Status; at: string }[]; visits: Visit[]; photos: { id: string; kind: string }[];
   plan: { id: string; systemKw: number; batteryKwh: number; billBefore: number; billAfter: number; lockInMonths: number; promisedUnits: number; shortfallRate: number; message: string; options: { months: number; fee: number; saving: number; exitAfter24: number }[] } | null;
-  contract: { fee: number; months: number; exitFee: number } | null;
+  contract: { fee: number; months: number; exitFee: number; endedAt: string | null } | null;
 }
 export interface Live { solarKw: number; useKw: number; gridKw: number; batteryKwh: number; batterySize: number; fault: string | null; hour: number; today: { solar: number[]; use: number[] } }
 export interface Energy { bars: { label: string; made: number; used: number }[]; total: { made: number; used: number }; month: { name: string; made: number; covered: number; fromGrid: number; health: number | null } }

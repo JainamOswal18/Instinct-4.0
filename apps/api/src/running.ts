@@ -3,7 +3,7 @@ import { BillDetails } from '@eaas/contract';
 import { gridSaving, homeBill, istDate, istMidnight, MSEDCL_HOME_2026, promiseCredit, readDays, readLive, settleMonth, totals, type DayReading, type FaultKind, type MeterFault, type MeterSite } from '@eaas/pricing';
 import { addMonths, Fail, isStaff, monthsBetween, notify, staffIds, type Ctx, type User } from './core.ts';
 import type { Row, Sql } from './db.ts';
-import { batteryFor, feeLines, move, rupees, siteFor } from './journey.ts';
+import { batteryFor, callOffVisits, exitFeeNow, feeLines, move, rupees, siteFor } from './journey.ts';
 
 interface Running {
   site: Row;
@@ -46,11 +46,18 @@ export async function checkHealth(ctx: Ctx, siteId: string): Promise<void> {
   });
 }
 
+/** Closes a fault and the request it opened, so the next fault can open its own. */
+async function clearFault(sql: Sql, now: Date, siteId: string, note: string): Promise<void> {
+  await sql.q('update nexus.faults set ends_at = $1 where site_id = $2 and ends_at is null', [now, siteId]);
+  const fixed = await sql.q("update nexus.tickets set status = 'Fixed', updated_at = $1 where site_id = $2 and automatic and status <> 'Fixed' returning id", [now, siteId]);
+  for (const t of fixed) await sql.q('insert into nexus.ticket_messages (ticket_id, body, at) values ($1,$2,$3)', [t.id, note, now]);
+}
+
 export async function setFault(ctx: Ctx, user: User, siteId: string, kind: FaultKind | null): Promise<void> {
   const site = await siteFor(ctx.db, user, siteId);
   if (site.status !== 'LIVE') throw new Fail('WRONG_STEP', 'Only a live home can have a fault');
   if (!kind) {
-    await ctx.db.q('update nexus.faults set ends_at = $1 where site_id = $2 and ends_at is null', [ctx.now(), siteId]);
+    await ctx.db.tx((sql) => clearFault(sql, ctx.now(), siteId, 'The meter reads as it should again.'));
     return;
   }
   await ctx.db.q('insert into nexus.faults (site_id, kind, starts_at) values ($1,$2,$3) on conflict do nothing', [siteId, kind, ctx.now()]);
@@ -62,6 +69,7 @@ const sum = (v: number[]) => v.reduce((a, b) => a + b, 0);
 
 export async function live(ctx: Ctx, user: User, siteId: string) {
   const r = await running(ctx.db, await siteFor(ctx.db, user, siteId));
+  if (r.contract.ended_at) throw new Fail('WRONG_STEP', 'This plan has ended, so there are no new readings');
   const at = ctx.now().getTime();
   const now = readLive(r.meter, at, r.faults);
   const [today] = readDays(r.meter, istMidnight(istDate(at)), istMidnight(istDate(at)) + 86_400_000, r.faults);
@@ -97,7 +105,7 @@ export async function energy(ctx: Ctx, user: User, siteId: string, period: Perio
   const midnight = istMidnight(istDate(now));
   const monthStart = istMidnight(`${istDate(now).slice(0, 7)}-01`);
   const from = { day: midnight, week: midnight - 6 * 86_400_000, month: addMonths(new Date(monthStart + 19_800_000), -5).getTime() - 19_800_000 }[period];
-  const days = readDays(r.meter, Math.max(from, period === 'day' ? from : liveAt), now, r.faults);
+  const days = readDays(r.meter, Math.max(from, liveAt), now, r.faults);
   const month = totals(readDays(r.meter, Math.max(monthStart, liveAt), now, r.faults));
   const healthy = totals(readDays(r.meter, Math.max(monthStart, liveAt), now));
   const settled = settleMonth(month.made, month.used);
@@ -120,7 +128,7 @@ function yearStart(contract: Row, now: number): number {
 
 export async function energyCsv(ctx: Ctx, user: User, siteId: string): Promise<string> {
   const r = await running(ctx.db, await siteFor(ctx.db, user, siteId));
-  const days = readDays(r.meter, r.site.live_at.getTime(), ctx.now().getTime(), r.faults);
+  const days = readDays(r.meter, r.site.live_at.getTime(), (r.contract.ended_at ?? ctx.now()).getTime(), r.faults);
   return ['Date,Made by roof (units),Used by home (units),From grid (units),To grid (units)', ...days.map((d) => [d.date, ...[d.solar, d.use, d.gridImport, d.gridExport].map((v) => round(sum(v)))].join(','))].join('\n');
 }
 
@@ -128,10 +136,11 @@ export async function energyCsv(ctx: Ctx, user: User, siteId: string): Promise<s
 
 /** Creates any bill that has fallen due. Safe to call on every read; the unique number stops doubles. */
 export async function bringBillsUpToDate(ctx: Ctx, siteId: string): Promise<void> {
-  const [contract] = await ctx.db.q('select c.*, s.customer_id, u.prefs from nexus.contracts c join nexus.sites s on s.id = c.site_id join nexus.users u on u.id = s.customer_id where c.site_id = $1', [siteId]);
+  const [contract] = await ctx.db.q('select c.*, s.customer_id, s.org_id, u.name, u.prefs from nexus.contracts c join nexus.sites s on s.id = c.site_id join nexus.users u on u.id = s.customer_id where c.site_id = $1', [siteId]);
   if (!contract?.starts_at) return;
   const until = contract.ended_at ?? ctx.now();
-  const due = Math.min(monthsBetween(contract.starts_at, until) + 1, contract.lock_in_months);
+  // After the lock-in the plan carries on month by month at the same price, until someone ends it.
+  const due = monthsBetween(contract.starts_at, until) + 1;
   const [{ n }] = await ctx.db.q<{ n: number }>('select count(*)::int n from nexus.invoices where contract_id = $1 and (period_start is not null)', [contract.id]);
   if (n >= due) return;
   await ctx.db.tx(async (sql) => {
@@ -155,9 +164,21 @@ export async function bringBillsUpToDate(ctx: Ctx, siteId: string): Promise<void
       );
       if (!bill) continue;
       if (autopay) await sql.q("insert into nexus.payments (invoice_id, amount, method, status, created_at) values ($1,$2,'Autopay (test)','paid',$3)", [bill.id, total, start]);
+      if (i === contract.lock_in_months) {
+        await notify(sql, start, [contract.customer_id], 'Your lock-in is over', 'Your plan carries on month by month at the same price. You can renew, change it or leave with no fee.', '/app/plan');
+        await notify(sql, start, await staffIds(sql, contract.org_id), `Lock-in over: ${contract.name}`, 'Offer a renewal. The plan carries on month by month until then.', `/ops/sites/${siteId}`);
+      }
       if (i === due - 1) await notify(sql, start, [contract.customer_id], autopay ? 'Bill paid by autopay' : 'Your new bill is ready', `${rupees(total)} for the month.`, '/app/bills');
     }
   });
+}
+
+/** Brings every running home that has a bill due up to date, so totals never depend on who looked last. */
+export async function bringAllBillsUpToDate(ctx: Ctx, by: { orgId: string } | { customerId: string }): Promise<void> {
+  const rows = await ctx.db.q(
+    `select c.site_id, c.starts_at, (select count(*)::int from nexus.invoices i where i.contract_id = c.id and i.period_start is not null) n
+     from nexus.contracts c join nexus.sites s on s.id = c.site_id where s.status = 'LIVE' and c.starts_at is not null and ${'orgId' in by ? 's.org_id' : 's.customer_id'} = $1`, ['orgId' in by ? by.orgId : by.customerId]);
+  for (const r of rows) if (r.n < monthsBetween(r.starts_at, ctx.now()) + 1) await bringBillsUpToDate(ctx, r.site_id);
 }
 
 export async function invoices(ctx: Ctx, user: User, siteId: string) {
@@ -192,8 +213,10 @@ export async function finishPayment(ctx: Ctx, user: User, paymentId: string, ok:
     if (!payment) throw new Fail('NOT_FOUND', 'We could not find that payment');
     const { invoice, site } = await invoiceFor(sql, user, payment.invoice_id);
     if (payment.status !== 'created') return { paid: payment.status === 'paid' };
-    await sql.q('update nexus.payments set status = $1 where id = $2', [ok ? 'paid' : 'failed', paymentId]);
-    if (!ok) return { paid: false };
+    // The plan may have been cancelled while the payment page was open.
+    const taken = ok && site.status !== 'CANCELLED';
+    await sql.q('update nexus.payments set status = $1 where id = $2', [taken ? 'paid' : 'failed', paymentId]);
+    if (!taken) return { paid: false };
     const [first] = await sql.q('update nexus.invoices set paid_at = $1, method = $2 where id = $3 and paid_at is null returning number', [ctx.now(), payment.method, invoice.id]);
     if (!first) throw new Fail('WRONG_STEP', 'This bill is already paid');
     if (first.number === 1 && site.status === 'ACCEPTED') {
@@ -202,6 +225,30 @@ export async function finishPayment(ctx: Ctx, user: User, paymentId: string, ok:
     }
     await notify(sql, ctx.now(), [site.customer_id], 'Payment received', `${rupees(payment.amount)} by ${payment.method}.`, '/app/bills');
     return { paid: true };
+  });
+}
+
+/** Ends a live plan. Leaving early adds the exit fee as a last bill. */
+export async function endSite(ctx: Ctx, user: User, siteId: string, { note, waiveFee = false }: { note: string; waiveFee?: boolean }): Promise<{ fee: number }> {
+  await siteFor(ctx.db, user, siteId);
+  await bringBillsUpToDate(ctx, siteId);
+  return ctx.db.tx(async (sql) => {
+    const site = await siteFor(sql, user, siteId);
+    const [contract] = await sql.q('select * from nexus.contracts where site_id = $1', [siteId]);
+    await move(sql, ctx.now(), site, 'ENDED', user, note);
+    const [plan] = await sql.q('select * from nexus.plans where id = $1', [contract.plan_id]);
+    const fee = waiveFee ? 0 : exitFeeNow(plan, contract, ctx.now());
+    await sql.q('update nexus.contracts set ended_at = $1 where id = $2', [ctx.now(), contract.id]);
+    await callOffVisits(sql, ctx.now(), site);
+    await clearFault(sql, ctx.now(), siteId, 'The plan has ended.');
+    if (fee > 0) {
+      await sql.q(
+        `insert into nexus.invoices (contract_id, number, lines, total, issued_at, due_at) select $1, max(number) + 1, $2, $3, $4, $5 from nexus.invoices where contract_id = $1`,
+        [contract.id, JSON.stringify([{ label: 'Early exit fee', amount: fee }]), fee, ctx.now(), new Date(ctx.now().getTime() + 14 * 86_400_000)],
+      );
+    }
+    await notify(sql, ctx.now(), [site.customer_id], 'Your plan has ended', fee ? `The exit fee is ${rupees(fee)}.` : 'There is no exit fee.', '/app/bills');
+    return { fee };
   });
 }
 
@@ -239,7 +286,9 @@ export async function reply(ctx: Ctx, user: User, ticketId: string, body: string
   await ctx.db.tx(async (sql) => {
     const { ticket, site } = await ticketFor(sql, user, ticketId);
     await sql.q('insert into nexus.ticket_messages (ticket_id, by_user, body, at) values ($1,$2,$3,$4)', [ticketId, user.id, body, ctx.now()]);
-    await sql.q('update nexus.tickets set updated_at = $1 where id = $2', [ctx.now(), ticketId]);
+    // A customer who writes again after "Fixed" is telling us it is not.
+    const again = user.role === 'CUSTOMER' && ticket.status === 'Fixed' && !ticket.automatic;
+    await sql.q('update nexus.tickets set updated_at = $1, status = $2 where id = $3', [ctx.now(), again ? 'Open' : ticket.status, ticketId]);
     if (user.role === 'CUSTOMER') await notify(sql, ctx.now(), await staffIds(sql, site.org_id), `Reply from ${site.customer_name}`, ticket.title, '/ops/tickets');
     else await notify(sql, ctx.now(), [site.customer_id], 'New reply', ticket.title, '/app/care');
   });
@@ -248,7 +297,10 @@ export async function reply(ctx: Ctx, user: User, ticketId: string, body: string
 export async function setTicket(ctx: Ctx, user: User, ticketId: string, status: string): Promise<void> {
   if (!isStaff(user)) throw new Fail('NOT_ALLOWED', 'Only our team can change this');
   const { ticket, site } = await ticketFor(ctx.db, user, ticketId);
+  if (ticket.automatic && ticket.status === 'Fixed' && status !== 'Fixed') throw new Fail('WRONG_STEP', 'Our checks opened this and closed it. They open a new one if the fault comes back.');
   await ctx.db.q('update nexus.tickets set status = $1, updated_at = $2 where id = $3', [status, ctx.now(), ticketId]);
+  // Our checks opened this one, so saying it is fixed ends the fault behind it.
+  if (ticket.automatic && status === 'Fixed') await ctx.db.q('update nexus.faults set ends_at = $1 where site_id = $2 and ends_at is null', [ctx.now(), site.id]);
   await notify(ctx.db, ctx.now(), [site.customer_id], ticket.title, `Now: ${status.toLowerCase()}.`, '/app/care');
 }
 

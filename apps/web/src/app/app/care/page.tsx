@@ -15,6 +15,8 @@ export default function Care() {
   const kit: [string, string, string, boolean][] = !plan || !now ? [] : [
     ...(plan.systemKw ? [['Solar panels', `${panels} panels, ${plan.systemKw} kW, fitted ${shortDate(site.liveAt!)}`, now.fault === 'panels_dirty' ? 'Needs cleaning' : 'Healthy', now.fault !== 'panels_dirty'] as [string, string, string, boolean], ['Inverter', 'Turns solar power into power your home can use', now.fault === 'inverter_off' ? 'Stopped' : 'Healthy', now.fault !== 'inverter_off'] as [string, string, string, boolean]] : []),
     ...(plan.batteryKwh ? [['Battery', `${plan.batteryKwh} kWh, now at ${now.batteryKwh} kWh`, 'Healthy', true] as [string, string, string, boolean]] : []),
+    ...(site.services.includes('Cooling') ? [['Air conditioner', '1.5 ton, serviced by us', 'Healthy', true] as [string, string, string, boolean]] : []),
+    ...(site.services.includes('EV charging') ? [['EV charger', '7 kW home charger', 'Healthy', true] as [string, string, string, boolean]] : []),
     ['Smart meter', `Last reading at ${time(now.at)}`, 'Online', true],
   ];
   return (
