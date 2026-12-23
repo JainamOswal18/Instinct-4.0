@@ -696,19 +696,21 @@ router.post(
       });
 
       // Alert entry so it appears in provider Alerts section
-      await db.from('provider_alerts').insert({
-        id: randomUUID(),
-        provider_user_id: draftFull.provider_user_id,
-        type: 'payment_received',
-        severity: 'info',
-        title: 'Payment Accepted — ' + planTitle,
-        message: `${customerName} has accepted and confirmed payment for "${planTitle}".`,
-        related_id: draftId,
-        dismissed: false,
-        created_at: now,
-      }).catch(() => {
+      try {
+        await db.from('provider_alerts').insert({
+          id: randomUUID(),
+          provider_user_id: draftFull.provider_user_id,
+          type: 'payment_received',
+          severity: 'info',
+          title: 'Payment Accepted — ' + planTitle,
+          message: `${customerName} has accepted and confirmed payment for "${planTitle}".`,
+          related_id: draftId,
+          dismissed: false,
+          created_at: now,
+        });
+      } catch {
         // provider_alerts table may not exist in all envs — fail silently
-      });
+      }
     }
 
     sendSuccess(res, { draftId, billId: draft.bill_id, status: 'accepted', acceptedAt: now });
