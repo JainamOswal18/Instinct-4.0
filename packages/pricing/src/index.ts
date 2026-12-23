@@ -41,10 +41,8 @@ export interface QuoteInput {
   /** Government support received by the company for this site, if approved. */
   subsidy: number;
   lockInMonths: number;
-  /** Grid units per month the system replaces for the customer. */
-  unitsReplaced: number;
-  /** What the customer pays the DISCOM for each of those units. */
-  gridTariff: number;
+  /** What the customer stops paying the DISCOM each month; see `gridSaving`. */
+  gridCostAvoided: number;
 }
 
 export interface Quote {
@@ -78,8 +76,13 @@ export const DEFAULT_POLICY: PricingPolicy = {
   maxLockInMonths: 120,
 };
 
+/** MNRE's company-owned (RESCO) guidelines, 28 Dec 2024, clause 4(b): project period of at least 5 years. */
+export const SUBSIDY_MIN_MONTHS = 60;
+
 /** Average solar output in units per kW per month. A site visit should replace this. */
 export const UNITS_PER_KW_MONTH = 120;
+
+export * from './tariff.ts';
 
 export class PricingError extends Error {}
 
@@ -126,13 +129,15 @@ function annuity(rate: number, months: number): number {
 }
 
 export function quote(input: QuoteInput, policy: PricingPolicy = DEFAULT_POLICY): Quote {
-  const { lockInMonths, subsidy, unitsReplaced, gridTariff } = input;
+  const { lockInMonths, subsidy } = input;
   if (!Number.isInteger(lockInMonths) || lockInMonths < policy.minLockInMonths || lockInMonths > policy.maxLockInMonths) {
     throw new PricingError(`Lock-in must be ${policy.minLockInMonths} to ${policy.maxLockInMonths} whole months`);
   }
   requireNonNegative(subsidy, 'subsidy');
-  requireNonNegative(unitsReplaced, 'unitsReplaced');
-  requireNonNegative(gridTariff, 'gridTariff');
+  requireNonNegative(input.gridCostAvoided, 'gridCostAvoided');
+  if (subsidy > 0 && lockInMonths < SUBSIDY_MIN_MONTHS) {
+    throw new PricingError(`Government support needs a term of at least ${SUBSIDY_MIN_MONTHS} months`);
+  }
 
   const cost = equipmentCost(input.items);
   if (subsidy > cost) throw new PricingError('Subsidy cannot be more than the equipment cost');
@@ -146,7 +151,7 @@ export function quote(input: QuoteInput, policy: PricingPolicy = DEFAULT_POLICY)
   const baseFee = Math.ceil(toRecover / annuity(rate, lockInMonths) + upkeep);
   const gst = Math.round(baseFee * policy.gstRate);
   const monthlyFee = baseFee + gst;
-  const gridCostAvoided = Math.round(unitsReplaced * gridTariff);
+  const gridCostAvoided = Math.round(input.gridCostAvoided);
 
   const contribution = baseFee - upkeep;
   const payback = contribution > 0 ? Math.ceil(netCost / contribution) : Infinity;
