@@ -70,6 +70,9 @@ export async function addPhoto(ctx: Ctx, user: User, siteId: string, photo: { ki
   if (real !== photo.mime) throw new Fail('BAD_INPUT', 'That file is not a photo we can read');
   return ctx.db.tx(async (sql) => {
     const site = await siteFor(sql, user, siteId);
+    // A phone that lost signal may send the same photo again.
+    const [same] = await sql.q<{ id: string }>('select id from nexus.photos where site_id = $1 and kind = $2 and data = $3', [siteId, photo.kind, bytes]);
+    if (same) return same;
     const [{ n }] = await sql.q<{ n: number }>('select count(*)::int n from nexus.photos where site_id = $1', [siteId]);
     if (n >= 60) throw new Fail('BAD_INPUT', 'This home already has 60 photos');
     const [row] = await sql.q<{ id: string }>('insert into nexus.photos (site_id, kind, mime, data, by_user, at) values ($1,$2,$3,$4,$5,$6) returning id', [siteId, photo.kind, photo.mime, bytes, user.id, ctx.now()]);
@@ -84,6 +87,8 @@ export async function addPhoto(ctx: Ctx, user: User, siteId: string, photo: { ki
   });
 }
 
+/** 2027-01-04 as Monday 4 January. */
+const spoken = (day: string) => new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`)).replace(',', '');
 const VISIT_NAME: Record<string, string> = { survey: 'Site visit', install: 'Installation', service: 'Service visit' };
 
 export async function bookVisit(ctx: Ctx, user: User, siteId: string, req: { engineerId: string; day: string; slot: string }): Promise<void> {
@@ -97,8 +102,8 @@ export async function bookVisit(ctx: Ctx, user: User, siteId: string, req: { eng
     if (open) await sql.q('update nexus.visits set engineer_id = $1, day = $2, slot = $3, confirmed = false where id = $4', [engineer.id, req.day, req.slot, open.id]);
     else await sql.q('insert into nexus.visits (site_id, kind, engineer_id, day, slot, created_at) values ($1,$2,$3,$4,$5,$6)', [siteId, kind, engineer.id, req.day, req.slot, ctx.now()]);
     if (['ESTIMATED', 'PHOTOS_SENT'].includes(site.status)) await move(sql, ctx.now(), site, 'VISIT_BOOKED', user);
-    await notify(sql, ctx.now(), [site.customer_id], `${VISIT_NAME[kind]} booked`, `${engineer.name} will come on ${req.day}. ${req.slot}.`, '/app/care');
-    await notify(sql, ctx.now(), [engineer.id], `${VISIT_NAME[kind]}: ${site.customer_name}`, `${site.address}, ${req.day}. ${req.slot}.`, '/jobs');
+    await notify(sql, ctx.now(), [site.customer_id], `${VISIT_NAME[kind]} booked`, `${engineer.name} will come on ${spoken(req.day)}. ${req.slot}.`, '/app/care');
+    await notify(sql, ctx.now(), [engineer.id], `${VISIT_NAME[kind]}: ${site.customer_name}`, `${site.address}, ${spoken(req.day)}. ${req.slot}.`, '/jobs');
   });
 }
 
@@ -116,7 +121,7 @@ export async function answerVisit(ctx: Ctx, user: User, visitId: string, change?
     if (visit.status !== 'booked') throw new Fail('WRONG_STEP', 'This visit is already finished');
     if (change) await sql.q('update nexus.visits set day = $1, slot = $2, confirmed = true where id = $3', [change.day, change.slot, visitId]);
     else await sql.q('update nexus.visits set confirmed = true where id = $1', [visitId]);
-    const text = change ? `moved to ${change.day}. ${change.slot}.` : 'confirmed by the customer.';
+    const text = change ? `moved to ${spoken(change.day)}. ${change.slot}.` : 'confirmed by the customer.';
     await notify(sql, ctx.now(), [visit.engineer_id, ...(await staffIds(sql, site.org_id))], `${VISIT_NAME[visit.kind]}: ${site.customer_name}`, `Visit ${text}`, `/ops/sites/${site.id}`);
   });
 }
